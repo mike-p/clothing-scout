@@ -153,9 +153,9 @@ function suggestions_new_count(): int
         suggestions_mark_seen();
         return 0;
     }
-    $stmt = db()->prepare("SELECT COUNT(*) FROM suggestions WHERE status = 'pending' AND id > ?");
+    $stmt = db()->prepare("SELECT title, price FROM suggestions WHERE status = 'pending' AND id > ?");
     $stmt->execute([(int) $seen]);
-    return (int) $stmt->fetchColumn();
+    return count(array_filter($stmt->fetchAll(), 'price_fits'));
 }
 
 function suggestions_mark_seen(?int $id = null): void
@@ -170,6 +170,8 @@ function suggestions_status(): array
         'running' => suggestion_job_active($job),
         'new' => suggestions_new_count(),
         'drops' => shortlist_new_drops(),
+        'tweaks' => tweaks_open_count(),
+        'reviewing' => tweak_job_active(),
         'state' => $job['state'] ?? '',
     ];
 }

@@ -85,6 +85,7 @@ require_once __DIR__ . '/lookup.php';
 require_once __DIR__ . '/suggestions.php';
 require_once __DIR__ . '/jobs.php';
 require_once __DIR__ . '/alerts.php';
+require_once __DIR__ . '/feedback.php';
 require_once __DIR__ . '/watch.php';
 require_once __DIR__ . '/view.php';
 

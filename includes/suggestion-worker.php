@@ -9,4 +9,9 @@ if (PHP_SAPI !== 'cli') {
 
 require __DIR__ . '/bootstrap.php';
 
-suggestion_job_run((string) ($argv[1] ?? ''));
+$id = (string) ($argv[1] ?? '');
+if (str_starts_with($id, 'tweaks:')) {
+    tweaks_review_run(substr($id, 7));
+    exit;
+}
+suggestion_job_run($id);

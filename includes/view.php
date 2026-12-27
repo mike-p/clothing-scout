@@ -55,8 +55,9 @@ function render_header(string $title, string $active = ''): void
 {
     $pages = [
         'suggestions' => 'Suggestions',
-        'liked' => 'Shortlist',
         'sales' => 'Sales',
+        'liked' => 'Shortlist',
+        'feedback' => 'Feedback',
         'profile' => 'Profile',
     ];
     if ($active === 'setup') {
@@ -68,7 +69,7 @@ function render_header(string $title, string $active = ''): void
     echo '<header class="top"><div class="wrap top-inner"><a class="brand" href="' . h(scout_url('suggestions')) . '">Clothing scout</a>';
     if (auth_logged_in()) {
         $status = suggestions_status();
-        echo '<nav data-status="' . h(scout_url('status')) . '" data-running="' . ($status['running'] ? '1' : '0') . '">';
+        echo '<nav data-status="' . h(scout_url('status')) . '" data-running="' . ($status['running'] ? '1' : '0') . '" data-reviewing="' . ($status['reviewing'] ? '1' : '0') . '">';
         foreach ($pages as $page => $label) {
             $class = $active === $page ? 'active' : '';
             $badge = '';
@@ -85,7 +86,11 @@ function render_header(string $title, string $active = ''): void
                 $class .= ' has-new';
                 $badge = '<span class="new-count" aria-label="' . $status['drops'] . ' price drops">' . $status['drops'] . '</span>';
             }
-            $hook = ['suggestions' => ' data-suggestions-tab', 'liked' => ' data-shortlist-tab'][$page] ?? '';
+            if ($page === 'feedback' && $status['tweaks'] > 0) {
+                $class .= ' has-new';
+                $badge = '<span class="new-count" aria-label="' . $status['tweaks'] . ' suggested tweaks">' . $status['tweaks'] . '</span>';
+            }
+            $hook = ['suggestions' => ' data-suggestions-tab', 'liked' => ' data-shortlist-tab', 'feedback' => ' data-feedback-tab'][$page] ?? '';
             echo '<a class="' . trim($class) . '" href="' . h(scout_url($page)) . '"' . $hook . '>' . h($label) . $badge . '</a>';
         }
         echo '<a href="' . h(scout_url('logout')) . '">Log out</a></nav>';
@@ -187,4 +192,93 @@ function render_product_card(array $item, string $extra = ''): void
     }
     echo $extra;
     echo '</div></article>';
+}
+
+function form_start(string $action, string $class = '', string $busy = 'Saving…'): string
+{
+    return '<form method="post" class="' . h($class) . '" data-busy="' . h($busy) . '"><input type="hidden" name="csrf" value="' . h(csrf_token()) . '"><input type="hidden" name="action" value="' . h($action) . '">';
+}
+
+function score_changes(array $scores): string
+{
+    $out = [];
+    foreach ($scores as $tag => $change) {
+        $out[] = '<span class="change ' . ($change < 0 ? 'down' : 'up') . '">' . h(str_replace(':', ': ', (string) $tag)) . ' ' . ($change > 0 ? '+' : '−') . h(number_format(abs((float) $change), 1)) . '</span>';
+    }
+    return $out ? '<span class="changes">' . implode(' ', $out) . '</span>' : '<span class="reason">Nothing changed</span>';
+}
+
+function render_tweaks(): void
+{
+    $job = tweak_job();
+    $reviewing = tweak_job_active();
+    $open = tweaks_list();
+    echo '<section class="panel"><div class="row"><div><h1>Feedback</h1><p>Everything you have told the scout, and what it learned from each response.</p></div>';
+    if ($reviewing) {
+        echo '<div class="stack searching" role="status" data-reviewing-panel><p>Looking over your feedback…</p><a class="shop-link" href="' . h(scout_url('feedback')) . '" hidden data-show-new>Show results</a></div>';
+    } elseif (claude_available()) {
+        echo form_start('review_feedback', '', 'Starting…') . '<button class="secondary" type="submit">Review my feedback</button></form>';
+    }
+    echo '</div><h2>Suggested tweaks</h2>';
+    if (!$open) {
+        $message = ($job['state'] ?? '') === 'failed' ? 'The last review did not finish. Try again.' : 'No tweaks to look at. The scout reviews your feedback after every few responses.';
+        echo '<p class="reason">' . h($message) . '</p>';
+    }
+    foreach ($open as $tweak) {
+        $payload = $tweak['payload'];
+        echo '<article class="tweak"><h3>' . h($tweak['title']) . '</h3><p>' . h($tweak['why']) . '</p>';
+        if ($tweak['kind'] === 'correct') {
+            echo '<p class="reason">Replaces what was learned from ' . h($payload['item'] ?? 'that response') . '.</p>';
+        }
+        if (!empty($payload['scores'])) {
+            echo '<p>' . score_changes($payload['scores']) . '</p>';
+        }
+        if (!empty($payload['note'])) {
+            echo '<p class="reason">Adds to your profile: “' . h($payload['note']) . '”</p>';
+        }
+        if ($tweak['kind'] === 'code') {
+            echo '<p class="reason">This needs a change to how the scout is built.</p>';
+        }
+        echo form_start('tweak', 'actions') . '<input type="hidden" name="tweak_id" value="' . (int) $tweak['id'] . '">';
+        echo '<button name="choice" value="apply" type="submit">' . ($tweak['kind'] === 'code' ? 'Keep for later' : 'Apply') . '</button>';
+        echo '<button class="secondary" name="choice" value="dismiss" type="submit">Dismiss</button></form></article>';
+    }
+    $kept = tweaks_list('kept');
+    if ($kept) {
+        echo '<h3 class="kept-heading">Changes to the scout kept for later</h3><ul class="list">';
+        foreach ($kept as $tweak) {
+            echo '<li><strong>' . h($tweak['title']) . '</strong> <span class="reason">' . h($tweak['why']) . '</span>';
+            echo form_start('tweak', 'inline') . '<input type="hidden" name="tweak_id" value="' . (int) $tweak['id'] . '"><button class="secondary small" name="choice" value="dismiss" type="submit">Remove</button></form></li>';
+        }
+        echo '</ul>';
+    }
+    echo '</section>';
+}
+
+function render_feedback_row(array $row): void
+{
+    $id = (int) $row['id'];
+    $url = safe_link((string) $row['url']);
+    $title = h((string) ($row['title'] ?: 'Item'));
+    $source = empty($row['suggestion_id']) ? 'Link' : (trim((string) $row['suggestion_reason']) === '' ? 'Sales' : 'Suggestions');
+    $meta = implode(' · ', array_filter([$row['brand'], $row['price'] !== null ? money((float) $row['price'], $row['currency']) : '', $source, date('j M', (int) strtotime((string) $row['created_at']))]));
+
+    echo '<tr' . ($row['unclear'] ? ' class="unclear"' : '') . '><td>' . ($url ? '<a href="' . h($url) . '" target="_blank" rel="noopener noreferrer">' . $title . '</a>' : $title);
+    echo '<br><span class="reason">' . h($meta) . '</span></td><td><strong>' . h(FEEDBACK_LABELS[$row['decision']] ?? $row['decision']) . '</strong>';
+    if (trim((string) $row['reason']) !== '') {
+        echo '<br>“' . h($row['reason']) . '”';
+    }
+    echo '</td><td>';
+    if ($row['unclear']) {
+        echo '<p class="warning">Could not interpret this reason.</p>';
+    } elseif (trim((string) $row['interpretation']) !== '') {
+        echo '<p>' . h($row['interpretation']) . '</p>';
+    }
+    echo score_changes($row['weights']) . '</td><td class="row-actions">';
+    echo '<details><summary>Correct</summary>' . form_start('correct_feedback', 'stack') . '<input type="hidden" name="feedback_id" value="' . $id . '"><label>Response<select name="decision">';
+    foreach (FEEDBACK_LABELS as $key => $label) {
+        echo '<option value="' . $key . '"' . ($row['decision'] === $key ? ' selected' : '') . '>' . h($label) . '</option>';
+    }
+    echo '</select></label><label>Reason for Not for me<input name="reason" maxlength="500" value="' . h($row['decision'] === 'no' ? (string) $row['reason'] : '') . '"></label><button type="submit">Save</button></form></details>';
+    echo form_start('undo_feedback') . '<input type="hidden" name="feedback_id" value="' . $id . '"><button class="secondary small" type="submit">Undo</button></form></td></tr>';
 }

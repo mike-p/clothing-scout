@@ -55,6 +55,10 @@ function tag_normalise(string $tag): string
         $value = str_replace(['.', "'", '’'], '', $value);
         $value = preg_replace('/\s+(jeans|co|ltd|inc)$/', '', $value) ?: $value;
     }
+    if ($kind === 'fit') {
+        // Vague length words would also catch shorts and short sleeves.
+        $value = ['short' => 'cropped', 'too short' => 'cropped', 'short length' => 'cropped', 'short cut' => 'cropped'][$value] ?? $value;
+    }
     if ($kind === 'type' && mb_strlen($value) > 4 && str_ends_with($value, 's') && !str_ends_with($value, 'ss')) {
         $value = mb_substr($value, 0, -1);
     }
@@ -129,28 +133,53 @@ function product_tags(array $product): array
             $tags[] = $retailer;
         }
     }
+    $typeText = mb_strtolower(($product['title'] ?? '') . ' ' . ($product['product_type'] ?? ''));
     if (!empty($product['product_type'])) {
-        $tags[] = tag_normalise('type:' . $product['product_type']);
+        // Some shops file items under the wrong category, so trust a garment named in the title.
+        $garment = '/\b(t-?shirts?|tees?|overshirts?|shirts?|cardigans?|jumpers?|sweaters?|sweatshirts?|hoodies?|jackets?|coats?|trousers?|jeans?|shorts)\b/';
+        $title = mb_strtolower((string) ($product['title'] ?? ''));
+        $type = mb_strtolower((string) $product['product_type']);
+        if (preg_match($garment, $title, $named) && preg_match($garment, $type, $filed) && rtrim($named[1], 's') !== rtrim($filed[1], 's')) {
+            $typeText = $title;
+        } else {
+            $tags[] = tag_normalise('type:' . $product['product_type']);
+        }
     }
     if (!empty($product['colour'])) {
         $colour = catalog_guess_colour((string) $product['colour']) ?: (string) $product['colour'];
         $tags[] = tag_normalise('colour:' . $colour);
     }
 
+    $colourway = catalog_colourway($product);
     $haystack = mb_strtolower(implode(' ', [
-        $product['title'] ?? '', $product['product_type'] ?? '', $product['colour'] ?? '', $product['description'] ?? '',
+        $product['title'] ?? '', $product['product_type'] ?? '', $product['colour'] ?? '', $colourway, $product['description'] ?? '',
     ]));
+    // Read colour from the item itself, so a contrast trim in the description is not counted.
+    $colourText = mb_strtolower(str_replace(['-', '_'], ' ', implode(' ', [$product['title'] ?? '', $product['colour'] ?? '', $colourway])));
+    if (catalog_guess_colour($colourText) === '' && empty($product['colour']) && $colourway === '') {
+        $colourText = mb_strtolower((string) ($product['description'] ?? ''));
+    }
     foreach (array_keys(preference_map()) as $tag) {
         [$kind, $value] = explode(':', $tag, 2);
-        if ($kind === 'brand' || $kind === 'price') {
+        if ($kind === 'brand' || $kind === 'price' || mb_strlen($value) < 3) {
             continue;
         }
-        if (mb_strlen($value) >= 3 && preg_match('/\b' . preg_quote($value, '/') . '/', $haystack)) {
+        $pattern = '/\b' . preg_quote($value, '/') . '/';
+        if ($kind === 'colour') {
+            $found = preg_match($pattern, $colourText);
+        } elseif ($kind === 'type') {
+            $found = preg_match('/(?<![\w-])' . preg_quote($value, '/') . '/', $typeText);
+        } elseif ($kind === 'fit') {
+            $found = preg_match('/\b' . preg_quote($value, '/') . '\b/', $haystack);
+        } else {
+            $found = preg_match($pattern, $haystack);
+        }
+        if ($found) {
             $tags[] = $tag;
         }
     }
     foreach (catalog_colours() as $colour) {
-        if (preg_match('/\b' . $colour . '\b/', $haystack)) {
+        if (preg_match('/\b' . $colour . '\b/', $colourText)) {
             $tags[] = 'colour:' . ($colour === 'midnight' ? 'navy' : $colour);
         }
     }
@@ -170,10 +199,25 @@ function product_score(array $product): float
     return $score;
 }
 
+/** A complaint that is only about the colour of an item. */
+function feedback_is_colour_only(string $reason): bool
+{
+    return (bool) preg_match('/colou?r|shade/i', $reason)
+        && !preg_match('/\b(brand|fit|shape|style|cut|fabric|material|price|expensive|pattern|print|logo)\b/i', $reason);
+}
+
 function feedback_tags_from_reason(array $product, string $reason): array
 {
     $reasonLower = mb_strtolower($reason);
     $tags = [];
+    if (feedback_is_colour_only($reason)) {
+        $tags = array_values(array_filter(product_tags($product), fn($tag) => str_starts_with($tag, 'colour:')));
+        $colourway = catalog_colourway($product);
+        if (!$tags && $colourway !== '' && mb_strlen($colourway) <= 30 && !preg_match('/^(mens?|womens?|sale|copy|new|unisex)$/i', $colourway)) {
+            $tags[] = tag_normalise('colour:' . $colourway);
+        }
+        return array_values(array_filter($tags));
+    }
     foreach (product_tags($product) as $tag) {
         [$kind, $value] = explode(':', $tag, 2);
         if (str_contains($reasonLower, $value) || ($kind === 'colour' && preg_match('/colou?r/', $reasonLower)) || ($kind === 'brand' && str_contains($reasonLower, 'brand'))) {
@@ -192,10 +236,7 @@ function feedback_tags_from_reason(array $product, string $reason): array
             $tags[] = $kind . ':' . $word;
         }
     }
-    if (!$tags) {
-        // No specific complaint recognised: nudge the item's own traits gently.
-        $tags = product_tags($product);
-    }
+    // An unrecognised reason changes nothing and is flagged on the Feedback page.
     return array_values(array_unique($tags));
 }
 
@@ -209,7 +250,10 @@ function feedback_interpret(array $product, string $reason): ?array
         . 'Do not penalise the brand unless the reason is about the brand. '
         . 'Return {"summary":"one short sentence describing the preference learned","tags":[{"tag":"kind:value","weight":1.0}]}. '
         . 'kind must be one of: ' . implode(', ', PREF_TAG_KINDS) . '. value should be a short lowercase word or phrase likely to appear in product names or descriptions. '
-        . 'weight is between 0.3 and 2.0. Use 1 to 4 tags.',
+        . 'weight is between 0.3 and 2.0. Use 1 to 4 tags. '
+        . 'Avoid vague words such as short, long or light; use a specific trait such as fit:cropped instead. '
+        . 'If the complaint is only about colour, return only colour tags. For an unusual colour name, include that name and the closest common colour. '
+        . 'If you cannot tell which trait was meant, return an empty tags list.',
         json_for_prompt([
             'item' => product_for_prompt($product),
             'reason' => $reason,
@@ -219,14 +263,18 @@ function feedback_interpret(array $product, string $reason): ?array
     if (!$json || !is_array($json['tags'] ?? null)) {
         return null;
     }
+    if (!$json['tags']) {
+        return ['tags' => [], 'summary' => ''];
+    }
+    $colourOnly = feedback_is_colour_only($reason);
     $tags = [];
     foreach (array_slice($json['tags'], 0, 4) as $entry) {
         $tag = tag_normalise((string) (is_array($entry) ? ($entry['tag'] ?? '') : $entry));
-        if ($tag === '') {
+        if ($tag === '' || ($colourOnly && !str_starts_with($tag, 'colour:'))) {
             continue;
         }
         $weight = is_array($entry) && is_numeric($entry['weight'] ?? null) ? (float) $entry['weight'] : 1.0;
-        $tags[$tag] = max(0.3, min(2.0, $weight));
+        $tags[$tag] = max($tags[$tag] ?? 0.0, max(0.3, min(2.0, $weight)));
     }
     if (!$tags) {
         return null;
@@ -234,7 +282,8 @@ function feedback_interpret(array $product, string $reason): ?array
     return ['tags' => $tags, 'summary' => mb_substr(trim((string) ($json['summary'] ?? '')), 0, 240)];
 }
 
-function record_feedback(?int $suggestionId, array $product, string $decision, string $reason = '', float $strength = 1.0): string
+/** Work out which traits a response should change. Returns [weights, interpretation]. */
+function feedback_learn(array $product, string $decision, string $reason = '', float $strength = 1.0): array
 {
     $interpretation = '';
     if ($decision === 'yes') {
@@ -254,12 +303,18 @@ function record_feedback(?int $suggestionId, array $product, string $decision, s
         }
     }
 
+    return [$weights, $interpretation];
+}
+
+function record_feedback(?int $suggestionId, array $product, string $decision, string $reason = '', float $strength = 1.0): string
+{
+    [$weights, $interpretation] = feedback_learn($product, $decision, $reason, $strength);
     foreach ($weights as $tag => $delta) {
         preference_bump($tag, $delta);
     }
 
-    db()->prepare('INSERT INTO feedback(suggestion_id, decision, reason, tags_json, created_at, product_url, product_title, interpretation) VALUES(?, ?, ?, ?, ?, ?, ?, ?)')
-        ->execute([$suggestionId, $decision, $reason, json_encode(array_keys($weights)), now_iso(), $product['url'] ?? null, $product['title'] ?? null, $interpretation]);
+    db()->prepare('INSERT INTO feedback(suggestion_id, decision, reason, tags_json, created_at, product_url, product_title, interpretation, weights_json) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)')
+        ->execute([$suggestionId, $decision, $reason, json_encode(array_keys($weights)), now_iso(), $product['url'] ?? null, $product['title'] ?? null, $interpretation, json_encode((object) $weights)]);
 
     if ($suggestionId) {
         db()->prepare('UPDATE suggestions SET status = ?, decided_at = ? WHERE id = ?')
@@ -299,7 +354,7 @@ function product_for_prompt(array $product): array
         'brand' => $product['brand'] ?? null,
         'retailer' => $product['retailer'] ?? null,
         'type' => $product['product_type'] ?? null,
-        'colour' => $product['colour'] ?? null,
+        'colour' => !empty($product['colour']) ? $product['colour'] : catalog_colourway($product),
         'price' => $product['price'] ?? null,
         'was' => !empty($product['on_sale']) ? ($product['compare_at_price'] ?? null) : null,
         'on_sale' => !empty($product['on_sale']) ? true : null,

@@ -103,11 +103,35 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 flash_set(match ($decision) {
                     'yes' => 'Saved to your Shortlist.',
                     'good' => 'Noted as a good pick.',
-                    default => 'Noted that it is not for you.' . ($learned !== '' ? ' Learned: ' . $learned : ''),
+                    default => 'Noted that it is not for you.' . ($learned !== '' ? ' Learned: ' . $learned
+                        : ($reason !== '' ? ' I could not work out what to learn from that reason. You can correct it on the Feedback page.' : '')),
                 });
+                tweaks_maybe_review();
             }
         }
         scout_redirect($page === 'sales' ? 'sales' : 'suggestions');
+    }
+
+    if ($action === 'undo_feedback') {
+        flash_set(feedback_undo((int) ($_POST['feedback_id'] ?? 0)) ? 'Response undone.' : 'That response is no longer there.');
+        scout_redirect('feedback');
+    }
+
+    if ($action === 'correct_feedback') {
+        @set_time_limit(90);
+        $learned = feedback_correct((int) ($_POST['feedback_id'] ?? 0), (string) ($_POST['decision'] ?? ''), (string) ($_POST['reason'] ?? ''));
+        flash_set($learned === null ? 'That response could not be changed.' : 'Response updated.' . ($learned !== '' ? ' Learned: ' . $learned : ''));
+        scout_redirect('feedback');
+    }
+
+    if ($action === 'review_feedback') {
+        tweaks_maybe_review(true);
+        scout_redirect('feedback');
+    }
+
+    if ($action === 'tweak') {
+        flash_set(tweak_decide((int) ($_POST['tweak_id'] ?? 0), ($_POST['choice'] ?? '') === 'apply'));
+        scout_redirect('feedback');
     }
 
     if ($action === 'unlike') {
@@ -267,6 +291,41 @@ if ($page === 'sales') {
     exit;
 }
 
+if ($page === 'feedback') {
+    $filter = (string) ($_GET['show'] ?? '');
+    $filter = isset(FEEDBACK_LABELS[$filter]) ? $filter : null;
+    render_header('Feedback', 'feedback');
+    render_flash();
+    render_tweaks();
+
+    $rows = feedback_all($filter);
+    echo '<section class="panel"><h2>Your responses</h2><p class="filters">';
+    foreach (['' => 'All'] + FEEDBACK_LABELS as $key => $label) {
+        $href = scout_url('feedback') . ($key !== '' ? '&show=' . $key : '');
+        echo '<a href="' . h($href) . '"' . ((string) $filter === $key ? ' class="active" aria-current="true"' : '') . '>' . h($label) . '</a>';
+    }
+    echo '</p>';
+    if (!$rows) {
+        echo '<p class="reason">No responses yet.</p>';
+    } else {
+        echo '<table class="feedback-table"><thead><tr><th>Item</th><th>Response</th><th>What changed</th><th><span class="sr-only">Actions</span></th></tr></thead><tbody>';
+        foreach ($rows as $row) {
+            render_feedback_row($row);
+        }
+        echo '</tbody></table>';
+    }
+    echo '</section>';
+
+    $prefs = preference_all_effective();
+    echo '<section class="panel"><details><summary>All ' . count($prefs) . ' preference scores</summary><ul class="list scores">';
+    foreach ($prefs as $pref) {
+        echo '<li>' . h(str_replace(':', ': ', $pref['tag'])) . ' · ' . h(number_format((float) $pref['score'], 1)) . '</li>';
+    }
+    echo '</ul></details></section>';
+    render_footer();
+    exit;
+}
+
 if ($page === 'profile') {
     $profile = profile_get();
     render_header('Profile', 'profile');
@@ -345,18 +404,6 @@ if ($page === 'profile') {
     }
     echo '</div></section>';
 
-    $history = array_filter(feedback_history(30), fn($f) => $f['decision'] === 'not for me' && !empty($f['reason']));
-    if ($history) {
-        echo '<section class="panel"><h2>Recent turn-downs</h2><ul class="list">';
-        foreach (array_slice($history, 0, 10) as $f) {
-            echo '<li><strong>' . h($f['item'] ?? 'Item') . '</strong>: ' . h($f['reason'] ?? '');
-            if (!empty($f['learned'])) {
-                echo '<br><span class="reason">' . h($f['learned']) . '</span>';
-            }
-            echo '</li>';
-        }
-        echo '</ul></section>';
-    }
 
     $wardrobe = wardrobe_summary();
     if ($wardrobe) {

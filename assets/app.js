@@ -48,22 +48,28 @@ const nav = document.querySelector('nav[data-status]');
 const tab = nav?.querySelector('[data-suggestions-tab]');
 if (tab) {
   let running = nav.dataset.running === '1';
+  let reviewing = nav.dataset.reviewing === '1';
   let timer = null;
 
   const shortlist = nav.querySelector('[data-shortlist-tab]');
+  const feedback = nav.querySelector('[data-feedback-tab]');
+
+  const count = (link, value, label) => {
+    if (!link) return;
+    link.querySelector('.new-count')?.remove();
+    link.classList.toggle('has-new', value > 0);
+    if (value > 0) {
+      const badge = document.createElement('span');
+      badge.className = 'new-count';
+      badge.textContent = value;
+      badge.setAttribute('aria-label', `${value} ${label}`);
+      link.appendChild(badge);
+    }
+  };
 
   const paint = (status) => {
-    if (shortlist) {
-      shortlist.querySelector('.new-count')?.remove();
-      shortlist.classList.toggle('has-new', status.drops > 0);
-      if (status.drops > 0) {
-        const drops = document.createElement('span');
-        drops.className = 'new-count';
-        drops.textContent = status.drops;
-        drops.setAttribute('aria-label', `${status.drops} price drops`);
-        shortlist.appendChild(drops);
-      }
-    }
+    count(shortlist, status.drops, 'price drops');
+    count(feedback, status.tweaks, 'suggested tweaks');
     tab.querySelector('.new-count, .searching-dot')?.remove();
     tab.classList.toggle('has-new', status.new > 0);
     tab.classList.toggle('is-searching', status.new === 0 && status.running);
@@ -83,7 +89,7 @@ if (tab) {
   const finished = () => {
     const panel = document.querySelector('.searching');
     if (!panel) return;
-    const busy = document.querySelector('.no-box:not([hidden]), button:disabled')
+    const busy = document.querySelector('.no-box:not([hidden]), button:disabled, .row-actions details[open]')
       || document.querySelector('.note-form input[name="note"]')?.value;
     if (!busy) {
       window.location.reload();
@@ -101,15 +107,17 @@ if (tab) {
         const status = await response.json();
         paint(status);
         if (running && !status.running) finished();
+        if (reviewing && !status.reviewing && document.querySelector('[data-reviewing-panel]')) finished();
         running = status.running;
+        reviewing = status.reviewing;
       }
     } catch (error) {
       // Try again on the next check.
     }
-    if (running) timer = setTimeout(check, 4000);
+    if (running || reviewing) timer = setTimeout(check, 4000);
   };
 
-  if (running) timer = setTimeout(check, 3000);
+  if (running || reviewing) timer = setTimeout(check, 3000);
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') check();
   });

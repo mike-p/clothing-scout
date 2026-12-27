@@ -53,6 +53,7 @@ function sizes_parse_profile(string $text): array
         };
 
         preg_match_all('/(?<![\w\'’-])(extra small|extra large|x-small|x-large|small|medium|large|[23]xl|x{0,3}s|m|x{0,3}l)(?![\w\'’])/i', $part, $m, PREG_OFFSET_CAPTURE);
+        $letterWords = $m[1];
         foreach ($m[1] as [$word, $at]) {
             $where = $nearest($at, $at + strlen($word));
             if ($where === 'bottom') {
@@ -67,6 +68,13 @@ function sizes_parse_profile(string $text): array
         preg_match_all('/(?<![\d.])(\d{1,2}(?:\.\d)?)(?:\s*(?:-|–|to)\s*(\d{1,2}(?:\.\d)?))?/u', $numeric, $m, PREG_OFFSET_CAPTURE | PREG_SET_ORDER);
         foreach ($m as $match) {
             $where = $nearest($match[0][1], $match[0][1] + strlen($match[0][0]));
+            // A bare "33 or 34" is almost always a waist size.
+            if (!$keywords && in_array($where, ['', 'top'], true) && (float) $match[1][0] >= 26 && (float) $match[1][0] <= 44) {
+                $where = 'bottom';
+                foreach ($letterWords as [$word]) {
+                    $sizes['bottom_letter'][] = size_letter($word);
+                }
+            }
             if (!in_array($where, ['bottom', 'shoe', 'collar', 'chest'], true)) {
                 continue;
             }
@@ -89,9 +97,8 @@ function sizes_parse_profile(string $text): array
 
 function sizes_mine(): array
 {
-    static $cache = [];
-    $text = (string) profile_get()['sizes'];
-    return $cache[$text] ??= sizes_parse_profile($text);
+    static $sizes = null;
+    return $sizes ??= sizes_parse_profile((string) profile_get()['sizes']);
 }
 
 /** Sizes and stock from Shopify variants, or null when the shop does not say. */
@@ -142,8 +149,9 @@ function size_product_kind(array $product): string
     $text = strtolower(($product['title'] ?? '') . ' ' . ($product['product_type'] ?? ''));
     return match (true) {
         (bool) preg_match('/\b(shoes?|trainers?|sneakers?|boots?|loafers?|sandals?|derby|brogues?|footwear)\b/', $text) => 'shoe',
-        (bool) preg_match('/\b(jacket|coat|overshirt|shirt|t-shirt|tee|jumper|cardigan|sweatshirt|hoodie|crewneck|knitwear|gilet|vest|polo|parka|blazer|sweater)s?\b/', $text) => 'top',
+        (bool) preg_match('/\b(jacket|coat|overshirt|shirt|t-shirt|tee|jumper|cardigan|sweatshirt|hoodie|crewneck|knitwear|gilet|vest|polo|parka|blazer|sweater|anorak|overcoat|outerwear|pullover|shacket|bomber|henley|windbreaker|trench)s?\b/', $text) => 'top',
         (bool) preg_match('/\b(trousers?|jeans?|chinos?|pants?|shorts|joggers?|cords|bottoms)\b/', $text) => 'bottom',
+        (bool) preg_match('/\b(knit|fleece|top)s?\b/', $text) => 'top',
         default => '',
     };
 }

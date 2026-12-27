@@ -163,6 +163,17 @@ CREATE TABLE IF NOT EXISTS remember_tokens (
     expires_at INTEGER NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS tweaks (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    kind TEXT NOT NULL,
+    title TEXT NOT NULL,
+    why TEXT NOT NULL DEFAULT '',
+    payload_json TEXT NOT NULL DEFAULT '{}',
+    status TEXT NOT NULL DEFAULT 'open',
+    created_at TEXT NOT NULL,
+    decided_at TEXT
+);
+
 CREATE TABLE IF NOT EXISTS preference_scores (
     tag TEXT PRIMARY KEY,
     score REAL NOT NULL,
@@ -184,6 +195,7 @@ SQL);
     db_add_column($pdo, 'feedback', 'product_url', 'TEXT');
     db_add_column($pdo, 'feedback', 'product_title', 'TEXT');
     db_add_column($pdo, 'feedback', 'interpretation', 'TEXT');
+    db_add_column($pdo, 'feedback', 'weights_json', 'TEXT');
 }
 
 function db_add_column(PDO $pdo, string $table, string $column, string $definition): void
