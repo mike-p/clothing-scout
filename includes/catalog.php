@@ -742,7 +742,7 @@ function products_on_sale(int $limit = 30): array
         $decided[url_key((string) $done['url'])] = true;
         $decided[catalog_style_key($done)] = true;
     }
-    $rows = array_values(array_filter($rows, fn($row) => size_fit($row) !== false && !isset($decided[url_key((string) $row['url'])])
+    $rows = array_values(array_filter($rows, fn($row) => size_fit($row) !== false && price_fits($row) && !isset($decided[url_key((string) $row['url'])])
         && !isset($decided[catalog_style_key($row)])
         && (empty($row['brand']) || !brand_is_blocked((string) $row['brand']))));
     foreach ($rows as &$row) {

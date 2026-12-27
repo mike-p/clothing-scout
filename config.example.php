@@ -13,6 +13,9 @@ return [
     // Secret for the daily cron URL: /cron.php?token=...
     'cron_token' => '',
 
+    // Sender for price drop emails. Leave blank to use clothing-scout@ your own domain.
+    'alert_from' => '',
+
     'db_path' => __DIR__ . '/data/scout.sqlite',
     'user_agent' => 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
     'currency' => 'GBP',

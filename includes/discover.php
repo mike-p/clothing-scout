@@ -78,8 +78,7 @@ function discover_nearby_brands(int $count = 4): int
         $feeds[$url . '/products.json?limit=150'] = $url;
     }
     $saved = 0;
-    $budget = profile_budget_max();
-    $store = function (array $rows) use (&$saved, $budget) {
+    $store = function (array $rows) use (&$saved) {
         $kept = 0;
         $perBrand = [];
         $multi = (bool) array_filter($rows, fn($r) => !empty($r['retailer']));
@@ -91,7 +90,7 @@ function discover_nearby_brands(int $count = 4): int
             if ($multi && ($perBrand[$brand] ?? 0) >= 4) {
                 continue;
             }
-            if ($row['price'] === null || $row['available'] === false || ($budget !== null && $row['price'] > $budget * 1.3)
+            if ($row['price'] === null || $row['available'] === false || !price_fits($row)
                 || !catalog_fits_department($row) || brand_is_blocked((string) $row['brand'])) {
                 continue;
             }

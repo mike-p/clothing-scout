@@ -14,6 +14,7 @@ A private personal shopper for clothes. It learns your style, looks across shops
 - **Watches your Shortlist.** Saved items are checked for further price drops. A badge on the Shortlist tab shows when something has got cheaper since you saved it.
 - **Emails you about price drops.** Add your address on the Shortlist page. You only get an email when something has come down.
 - **Checks your size.** Where a shop publishes stock by size, items sold out in your size are left out. If the size can't be confirmed, the item still appears.
+- **Keeps to sensible prices.** Nothing over £200, or £300 for jackets and coats, and dearer items rank lower. Change the limits at the top of `includes/prices.php`.
 - **Uses your order history.** Brands, garments and colours you've kept score a little higher, and ones you often return score lower.
 - **Shows sales.** The Sales page lists reduced items that fit your style, with the same three options.
 - **Takes plain-English updates.** Type changes on the Profile page, such as a new size, a different budget or a shop to try. Each update can be undone.

@@ -212,7 +212,8 @@ function style_context(): array
 
 function style_rules(): string
 {
-    return 'Use the shopper context. Respect their department, sizes and budget. '
+    return 'Use the shopper context. Respect their department and sizes. '
+        . price_rule()
         . 'In recent_feedback, "wants to buy" is the strongest approval and "good pick, not buying" is also positive. '
         . 'Treat feedback as guidance that fades with age: recent reasons matter most, and older rejections can be revisited. '
         . 'Act on their notes, especially recent ones. '
@@ -327,15 +328,4 @@ function brand_is_blocked(string $name): bool
     $stmt = db()->prepare('SELECT never_show FROM brands WHERE lower(name) = lower(?)');
     $stmt->execute([$name]);
     return (int) $stmt->fetchColumn() === 1;
-}
-
-function profile_budget_max(): ?float
-{
-    $budget = profile_get()['budget'];
-    // A range such as "0-300" means up to 300.
-    if (preg_match_all('/\d+(?:\.\d+)?/', str_replace(',', '', $budget), $match)) {
-        $max = max(array_map('floatval', $match[0]));
-        return $max > 0 ? $max : null;
-    }
-    return null;
 }

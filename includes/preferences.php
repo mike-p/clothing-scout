@@ -160,16 +160,12 @@ function product_tags(array $product): array
 
 function product_score(array $product): float
 {
-    $score = history_score($product);
+    $score = history_score($product) + price_score($product);
     foreach (product_tags($product) as $tag) {
         $score += preference_effective($tag);
     }
     if (!empty($product['on_sale'])) {
         $score += 0.8;
-    }
-    $budget = profile_budget_max();
-    if ($budget !== null && isset($product['price']) && (float) $product['price'] > $budget) {
-        $score -= 1.2;
     }
     return $score;
 }

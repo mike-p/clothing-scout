@@ -79,6 +79,7 @@ require_once __DIR__ . '/catalog.php';
 require_once __DIR__ . '/listing.php';
 require_once __DIR__ . '/sizes.php';
 require_once __DIR__ . '/history.php';
+require_once __DIR__ . '/prices.php';
 require_once __DIR__ . '/discover.php';
 require_once __DIR__ . '/lookup.php';
 require_once __DIR__ . '/suggestions.php';

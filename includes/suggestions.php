@@ -4,7 +4,8 @@ declare(strict_types=1);
 
 function suggestions_pending(): array
 {
-    return db()->query("SELECT * FROM suggestions WHERE status = 'pending' ORDER BY id DESC LIMIT 18")->fetchAll();
+    $rows = db()->query("SELECT * FROM suggestions WHERE status = 'pending' ORDER BY id DESC")->fetchAll();
+    return array_slice(array_values(array_filter($rows, 'price_fits')), 0, 18);
 }
 
 function suggestions_liked(): array
@@ -129,7 +130,7 @@ function suggestions_candidate_pool(): array
         if (isset($seen[url_key((string) $row['url'])]) || isset($seenStyles[catalog_style_key($row)])) {
             continue;
         }
-        if (size_fit($row) === false) {
+        if (size_fit($row) === false || !price_fits($row)) {
             continue;
         }
         $key = suggestions_brand_key($row['brand'] ?? '');
@@ -209,19 +210,10 @@ function suggestions_reason_for(array $product): string
 function suggestions_shortlist(array $pool): array
 {
     // Spread the shortlist across many brands so Claude has real choice.
-    $budget = profile_budget_max();
     $noted = notes_recent_brands();
     $byBrand = [];
     foreach ($pool as $row) {
-        if ($budget !== null && (float) $row['price'] > $budget * 1.3) {
-            continue;
-        }
         $byBrand[suggestions_brand_key($row['brand'] ?? '')][] = $row;
-    }
-    if (!$byBrand) {
-        foreach ($pool as $row) {
-            $byBrand[suggestions_brand_key($row['brand'] ?? '')][] = $row;
-        }
     }
 
     $take = function (int|string $key, int $n) use (&$byBrand): array {

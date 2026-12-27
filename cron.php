@@ -15,5 +15,6 @@ if ($expected === '' || !hash_equals($expected, $token)) {
 
 $report = watch_run_batch(20, 40);
 $rechecked = watch_recheck_saved();
+$emailed = alert_send_drops();
 header('Content-Type: application/json');
-echo json_encode(['ok' => true, 'checked_at' => now_iso(), 'report' => $report, 'rechecked' => $rechecked], JSON_UNESCAPED_SLASHES);
+echo json_encode(['ok' => true, 'checked_at' => now_iso(), 'report' => $report, 'rechecked' => $rechecked, 'drops_emailed' => $emailed], JSON_UNESCAPED_SLASHES);
