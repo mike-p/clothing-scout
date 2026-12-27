@@ -1,0 +1,207 @@
+<?php
+
+declare(strict_types=1);
+
+function db(): PDO
+{
+    static $pdo = null;
+    if ($pdo instanceof PDO) {
+        return $pdo;
+    }
+
+    $path = scout_config()['db_path'];
+    $dir = dirname($path);
+    if (!is_dir($dir)) {
+        mkdir($dir, 0770, true);
+    }
+
+    $pdo = new PDO('sqlite:' . $path, null, null, [
+        PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
+        PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
+    ]);
+    $pdo->exec('PRAGMA foreign_keys = ON');
+    $pdo->exec('PRAGMA journal_mode = WAL');
+    db_migrate($pdo);
+    return $pdo;
+}
+
+function db_migrate(PDO $pdo): void
+{
+    $pdo->exec(<<<'SQL'
+CREATE TABLE IF NOT EXISTS settings (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS brands (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL UNIQUE,
+    shop_url TEXT,
+    never_show INTEGER NOT NULL DEFAULT 0,
+    source TEXT NOT NULL DEFAULT 'brief',
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS shops (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    brand_id INTEGER,
+    name TEXT NOT NULL,
+    url TEXT NOT NULL UNIQUE,
+    platform TEXT,
+    last_checked_at TEXT,
+    last_status TEXT,
+    check_cursor INTEGER NOT NULL DEFAULT 0,
+    FOREIGN KEY (brand_id) REFERENCES brands(id)
+);
+
+CREATE TABLE IF NOT EXISTS products (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    shop_id INTEGER,
+    external_id TEXT,
+    url TEXT NOT NULL UNIQUE,
+    title TEXT NOT NULL,
+    brand TEXT,
+    product_type TEXT,
+    colour TEXT,
+    image_url TEXT,
+    price REAL,
+    compare_at_price REAL,
+    currency TEXT,
+    available INTEGER,
+    on_sale INTEGER NOT NULL DEFAULT 0,
+    first_seen_at TEXT NOT NULL,
+    last_seen_at TEXT NOT NULL,
+    FOREIGN KEY (shop_id) REFERENCES shops(id)
+);
+
+CREATE TABLE IF NOT EXISTS price_history (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    product_id INTEGER NOT NULL,
+    price REAL NOT NULL,
+    seen_at TEXT NOT NULL,
+    FOREIGN KEY (product_id) REFERENCES products(id)
+);
+
+CREATE TABLE IF NOT EXISTS liked_links (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    url TEXT NOT NULL,
+    note TEXT,
+    title TEXT,
+    brand TEXT,
+    product_json TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS lookups (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    url TEXT NOT NULL,
+    note TEXT,
+    result_json TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS suggestions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    product_id INTEGER,
+    url TEXT NOT NULL,
+    title TEXT NOT NULL,
+    brand TEXT,
+    image_url TEXT,
+    price REAL,
+    compare_at_price REAL,
+    on_sale INTEGER NOT NULL DEFAULT 0,
+    reason TEXT,
+    explore INTEGER NOT NULL DEFAULT 0,
+    status TEXT NOT NULL DEFAULT 'pending',
+    created_at TEXT NOT NULL,
+    decided_at TEXT,
+    FOREIGN KEY (product_id) REFERENCES products(id)
+);
+
+CREATE TABLE IF NOT EXISTS feedback (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    suggestion_id INTEGER,
+    decision TEXT NOT NULL,
+    reason TEXT,
+    tags_json TEXT,
+    created_at TEXT NOT NULL,
+    FOREIGN KEY (suggestion_id) REFERENCES suggestions(id)
+);
+
+CREATE TABLE IF NOT EXISTS notes (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    body TEXT NOT NULL,
+    interpretation TEXT,
+    effects_json TEXT NOT NULL DEFAULT '{}',
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS wardrobe (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    bought_on TEXT,
+    brand TEXT,
+    retailer TEXT,
+    item TEXT NOT NULL,
+    category TEXT,
+    colour TEXT,
+    size TEXT,
+    price REAL,
+    status TEXT NOT NULL DEFAULT 'kept'
+);
+
+CREATE TABLE IF NOT EXISTS claude_usage (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    at INTEGER NOT NULL,
+    searches INTEGER NOT NULL DEFAULT 0,
+    tokens INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS remember_tokens (
+    token_hash TEXT PRIMARY KEY,
+    password_mark TEXT NOT NULL,
+    expires_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS preference_scores (
+    tag TEXT PRIMARY KEY,
+    score REAL NOT NULL,
+    updated_at TEXT NOT NULL
+);
+SQL);
+
+    db_add_column($pdo, 'products', 'description', 'TEXT');
+    db_add_column($pdo, 'products', 'retailer', 'TEXT');
+    db_add_column($pdo, 'products', 'source', "TEXT NOT NULL DEFAULT 'shop'");
+    db_add_column($pdo, 'suggestions', 'retailer', 'TEXT');
+    db_add_column($pdo, 'suggestions', 'currency', 'TEXT');
+    db_add_column($pdo, 'feedback', 'product_url', 'TEXT');
+    db_add_column($pdo, 'feedback', 'product_title', 'TEXT');
+    db_add_column($pdo, 'feedback', 'interpretation', 'TEXT');
+}
+
+function db_add_column(PDO $pdo, string $table, string $column, string $definition): void
+{
+    $columns = array_column($pdo->query("PRAGMA table_info({$table})")->fetchAll(), 'name');
+    if (!in_array($column, $columns, true)) {
+        $pdo->exec("ALTER TABLE {$table} ADD COLUMN {$column} {$definition}");
+    }
+}
+
+function setting_get(string $key, ?string $default = null): ?string
+{
+    $stmt = db()->prepare('SELECT value FROM settings WHERE key = ?');
+    $stmt->execute([$key]);
+    $value = $stmt->fetchColumn();
+    return $value === false ? $default : (string) $value;
+}
+
+function setting_set(string $key, string $value): void
+{
+    $stmt = db()->prepare('INSERT INTO settings(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value');
+    $stmt->execute([$key, $value]);
+}
+
+function now_iso(): string
+{
+    return gmdate('c');
+}

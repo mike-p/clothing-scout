@@ -1,0 +1,16 @@
+RewriteEngine On
+
+# Keep private files off the web.
+RewriteRule ^(config\.php|config\.example\.php)$ - [F,L]
+RewriteRule ^(data|includes|scripts)/ - [F,L]
+
+# Front controller
+RewriteCond %{REQUEST_FILENAME} !-f
+RewriteCond %{REQUEST_FILENAME} !-d
+RewriteRule ^ index.php [L]
+
+<IfModule mod_headers.c>
+    Header always set X-Robots-Tag "noindex, nofollow"
+    Header always set X-Frame-Options "DENY"
+    Header always set Referrer-Policy "same-origin"
+</IfModule>

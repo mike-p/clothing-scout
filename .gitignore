@@ -1,0 +1,12 @@
+config.php
+data/*.sqlite
+data/*.sqlite-journal
+data/*.sqlite-wal
+data/*.sqlite-shm
+data/.local-login
+data/.production-login
+data/production-config.php
+data/cron.log
+.deploy.env
+.DS_Store
+__pycache__/
