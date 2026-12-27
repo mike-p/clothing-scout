@@ -11,7 +11,9 @@ function watch_check_shop(array $shop): array
     }
 
     if ($platform === 'shopify') {
-        $result = catalog_fetch_shopify($shop, $page, 50);
+        $vendors = db()->prepare('SELECT COUNT(DISTINCT brand) FROM products WHERE shop_id = ?');
+        $vendors->execute([$shop['id']]);
+        $result = catalog_fetch_shopify($shop, $page, (int) $vendors->fetchColumn() >= 3 ? 120 : 50);
         if (empty($result['ok'])) {
             $result = catalog_fetch_html_shop($shop, 30);
             $platform = 'html';
@@ -33,7 +35,8 @@ function watch_check_shop(array $shop): array
             $saved++;
         }
         $status = 'checked ' . $saved . ' items';
-        $nextCursor = ($platform === 'shopify' && $saved > 0) ? $page : 0;
+        $multi = (bool) array_filter($result['products'], fn($p) => !empty($p['retailer']));
+        $nextCursor = ($platform === 'shopify' && $saved > 0) ? $page : ($multi ? ((int) $shop['check_cursor'] + 1) % 5 : 0);
     } else {
         $code = $result['status'] ?? 'error';
         $status = $code === 200 ? 'no listings found on the homepage' : 'could not check (' . $code . ')';
@@ -46,34 +49,45 @@ function watch_check_shop(array $shop): array
     return ['shop' => $shop['name'], 'saved' => $saved, 'status' => $status, 'platform' => $platform];
 }
 
-function watch_recheck_saved(int $limit = 20): int
+function watch_recheck_saved(int $limit = 20, int $olderThan = 86400): int
 {
-    // Refresh prices on liked items that the latest shop check did not cover.
+    // Refresh prices on shortlisted items that the latest shop check did not cover.
     $stmt = db()->prepare("SELECT p.* FROM products p
-        WHERE p.last_seen_at < ? AND (p.url IN (SELECT url FROM liked_links) OR p.url IN (SELECT url FROM suggestions WHERE status = 'yes'))
-        ORDER BY p.last_seen_at ASC LIMIT " . $limit);
-    $stmt->execute([gmdate('c', time() - 86400)]);
+        WHERE MAX(p.last_seen_at, COALESCE(p.check_tried_at, '')) < ? AND (p.url IN (SELECT url FROM liked_links) OR p.url IN (SELECT url FROM suggestions WHERE status = 'yes'))
+        ORDER BY MAX(p.last_seen_at, COALESCE(p.check_tried_at, '')) ASC LIMIT " . $limit);
+    $stmt->execute([gmdate('c', time() - $olderThan)]);
     $rows = $stmt->fetchAll();
     $pages = http_get_many(array_column($rows, 'url'), 8);
     $updated = 0;
     foreach ($rows as $row) {
         $page = $pages[$row['url']] ?? null;
         if (!$page || !$page['ok']) {
-            db()->prepare('UPDATE products SET last_seen_at = ? WHERE id = ?')->execute([now_iso(), $row['id']]);
+            watch_mark_unread((int) $row['id'], in_array($page['status'] ?? 0, [404, 410], true));
             continue;
         }
         $parsed = catalog_parse_product_html($page['url'], $page['body']);
-        if (empty($parsed['structured']) || $parsed['price'] === null || $parsed['currency'] !== $row['currency']) {
-            db()->prepare('UPDATE products SET last_seen_at = ? WHERE id = ?')->execute([now_iso(), $row['id']]);
+        if ((empty($parsed['structured']) && empty($parsed['meta_price'])) || $parsed['price'] === null || $parsed['currency'] !== $row['currency']) {
+            // Landing on a different page without a product usually means it has been taken down.
+            $moved = url_key($page['url']) !== url_key((string) $row['url']) && empty($parsed['structured']);
+            watch_mark_unread((int) $row['id'], $moved);
             continue;
         }
         $row['price'] = $parsed['price'];
         $row['available'] = $parsed['available'];
+        $row['sizes'] = $parsed['sizes'] ?? null;
         $row['on_sale'] = $row['compare_at_price'] !== null && (float) $row['compare_at_price'] > $parsed['price'];
         catalog_upsert_product($row['shop_id'] !== null ? (int) $row['shop_id'] : null, $row);
         $updated++;
     }
+    sizes_refresh($rows, $limit);
     return $updated;
+}
+
+/** Note a failed check without pretending the price is fresh. */
+function watch_mark_unread(int $productId, bool $gone): void
+{
+    db()->prepare("UPDATE products SET check_tried_at = ?, check_status = ?, available = CASE WHEN ? = 1 THEN 0 ELSE available END WHERE id = ?")
+        ->execute([now_iso(), $gone ? 'gone' : 'unreadable', $gone ? 1 : 0, $productId]);
 }
 
 function watch_run_batch(int $shopLimit = 6, int $seconds = 40): array

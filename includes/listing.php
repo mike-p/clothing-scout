@@ -11,6 +11,9 @@ function listing_product_key(string $url): string
     if (preg_match('#/(product|p|item|prd)/[^/]+#i', $path) || preg_match('#/p\d{5,}#i', $path)) {
         return strtolower(rtrim($path, '/'));
     }
+    if (preg_match('#/(brands?|designers|categories|category)/#i', $path)) {
+        return '';
+    }
     // Salesforce-style product pages end in a SKU, e.g. /name-MKN1760ST51.html
     if (preg_match('#-[A-Z0-9]*\d{4}[A-Z0-9]*\.html$#', $path)) {
         return strtolower($path);
@@ -70,15 +73,28 @@ function catalog_products_from_listing(array $shop, string $baseUrl, string $htm
     $origin = origin_of($baseUrl);
     $shopHost = preg_replace('/^www\./', '', (string) parse_url($shop['url'], PHP_URL_HOST));
     $links = [];
-    foreach ($xp->query('//a[@href]') as $a) {
+    // Magento-style listings mark their product links.
+    foreach ($xp->query('//a[@href][contains(@class,"product-item-link") or contains(@class,"product-item-photo")]') as $a) {
         $url = absolute_url($baseUrl, $a->getAttribute('href'));
         $host = preg_replace('/^www\./', '', (string) parse_url($url, PHP_URL_HOST));
-        $key = listing_product_key($url);
-        if ($key === '' || $host !== $shopHost || preg_match('/gift-?card|voucher/i', $key)) {
-            continue;
+        $key = strtolower(rtrim((string) parse_url($url, PHP_URL_PATH), '/'));
+        if ($host === $shopHost && $key !== '' && !preg_match('/gift-?card|voucher/i', $key)) {
+            $a->setAttribute('data-scout-key', $key);
+            $links[$key][] = [$a, $url];
         }
-        $a->setAttribute('data-scout-key', $key);
-        $links[$key][] = [$a, $url];
+    }
+
+    if (!$links) {
+        foreach ($xp->query('//a[@href]') as $a) {
+            $url = absolute_url($baseUrl, $a->getAttribute('href'));
+            $host = preg_replace('/^www\./', '', (string) parse_url($url, PHP_URL_HOST));
+            $key = listing_product_key($url);
+            if ($key === '' || $host !== $shopHost || preg_match('/gift-?card|voucher/i', $key)) {
+                continue;
+            }
+            $a->setAttribute('data-scout-key', $key);
+            $links[$key][] = [$a, $url];
+        }
     }
 
     if (!$links) {
@@ -87,13 +103,13 @@ function catalog_products_from_listing(array $shop, string $baseUrl, string $htm
             $url = absolute_url($baseUrl, $a->getAttribute('href'));
             $host = preg_replace('/^www\./', '', (string) parse_url($url, PHP_URL_HOST));
             $path = rtrim((string) parse_url($url, PHP_URL_PATH), '/');
-            if ($host !== $shopHost || $path === '' || preg_match('/gift-?card|voucher|cart|basket|account|login|blog|journal|collections?\//i', $path)) {
+            if ($host !== $shopHost || $path === '' || preg_match('/gift-?card|voucher|cart|basket|account|login|blog|journal|collections?\/|brands?\/|categories\//i', $path)) {
                 continue;
             }
             $key = strtolower($path);
             $card = $a;
             for ($depth = 0; $depth < 4 && $card instanceof DOMElement; $depth++, $card = $card->parentNode) {
-                $text = $card->textContent;
+                $text = preg_replace('/\s+/u', ' ', $card->textContent) ?? '';
                 if (strlen($text) > 1500) {
                     break;
                 }
@@ -117,6 +133,7 @@ function catalog_products_from_listing(array $shop, string $baseUrl, string $htm
         }
     }
 
+    $stocked = listing_stocked_brands($xp);
     $products = [];
     foreach ($links as $key => $anchors) {
         $best = null;
@@ -129,7 +146,7 @@ function catalog_products_from_listing(array $shop, string $baseUrl, string $htm
                     break;
                 }
                 $others = $xp->query('.//a[@data-scout-key and @data-scout-key!=' . listing_xpath_literal((string) $key) . ']', $parent);
-                if ($others->length > 0 || strlen($parent->textContent) > 4000) {
+                if ($others->length > 0 || strlen(preg_replace('/\s+/u', ' ', $parent->textContent) ?? '') > 4000) {
                     break;
                 }
                 $card = $parent;
@@ -208,11 +225,19 @@ function catalog_products_from_listing(array $shop, string $baseUrl, string $htm
                 $compare = ($compare !== null && $compare > $price) ? $compare : null;
             }
 
+            $brand = catalog_scalar($meta['brand'] ?? '');
+            $retailer = '';
+            if ($brand === '' && $stocked) {
+                $brand = listing_brand_in_title($title, $stocked);
+                $retailer = $brand !== '' ? (string) $shop['name'] : '';
+            }
+
             $product = [
                 'external_id' => (string) ($meta['id'] ?? $key),
                 'url' => $handle !== '' ? $origin . '/products/' . $handle : strtok($url, '?#'),
                 'title' => $title,
-                'brand' => catalog_scalar($meta['brand'] ?? '') ?: (string) $shop['name'],
+                'brand' => $brand ?: (string) $shop['name'],
+                'retailer' => $retailer,
                 'product_type' => catalog_scalar($meta['category'] ?? ''),
                 'colour' => catalog_guess_colour($title . ' ' . $slug),
                 'image_url' => $image,
@@ -237,6 +262,37 @@ function catalog_products_from_listing(array $shop, string $baseUrl, string $htm
 
     usort($products, fn($a, $b) => $b[0] <=> $a[0]);
     return array_map(fn($entry) => $entry[1], $products);
+}
+
+/** Brand names listed in a multi-brand shop's navigation. */
+function listing_stocked_brands(DOMXPath $xp): array
+{
+    $brands = [];
+    foreach ($xp->query('//a[@href][contains(@href,"/brands/") or contains(@href,"/brand/") or contains(@href,"/designers/")]') as $a) {
+        $name = trim(preg_replace('/\s+/u', ' ', $a->textContent) ?? '') ?: trim($a->getAttribute('title'));
+        if (mb_strlen($name) >= 2 && mb_strlen($name) <= 40 && !preg_match('/^(view|shop|all|see)\b/i', $name)) {
+            $brands[mb_strtolower($name)] = $name;
+        }
+    }
+    return count($brands) >= 4 ? array_values($brands) : [];
+}
+
+function listing_brand_in_title(string $title, array $brands): string
+{
+    $squash = fn(string $s) => preg_replace('/[^a-z0-9]/', '', mb_strtolower($s)) ?? '';
+    $hay = $squash($title);
+    $best = '';
+    $bestLen = 0;
+    foreach ($brands as $brand) {
+        $full = $squash($brand);
+        $short = $squash(preg_replace('/\s+(jeans|denim|co\.?|socks|boots|leathers?|\d{4})$/i', '', $brand) ?? $brand);
+        foreach ([$full, $short] as $key) {
+            if (strlen($key) >= 3 && strlen($key) > $bestLen && str_starts_with($hay, $key)) {
+                [$best, $bestLen] = [$brand, strlen($key)];
+            }
+        }
+    }
+    return $best;
 }
 
 function listing_xpath_literal(string $value): string

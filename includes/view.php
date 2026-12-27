@@ -55,7 +55,7 @@ function render_header(string $title, string $active = ''): void
 {
     $pages = [
         'suggestions' => 'Suggestions',
-        'liked' => 'Liked',
+        'liked' => 'Shortlist',
         'sales' => 'Sales',
         'profile' => 'Profile',
     ];
@@ -67,10 +67,26 @@ function render_header(string $title, string $active = ''): void
     echo '<link rel="stylesheet" href="' . h(scout_asset('assets/app.css')) . '"></head><body>';
     echo '<header class="top"><div class="wrap top-inner"><a class="brand" href="' . h(scout_url('suggestions')) . '">Clothing scout</a>';
     if (auth_logged_in()) {
-        echo '<nav>';
+        $status = suggestions_status();
+        echo '<nav data-status="' . h(scout_url('status')) . '" data-running="' . ($status['running'] ? '1' : '0') . '">';
         foreach ($pages as $page => $label) {
             $class = $active === $page ? 'active' : '';
-            echo '<a class="' . $class . '" href="' . h(scout_url($page)) . '">' . h($label) . '</a>';
+            $badge = '';
+            if ($page === 'suggestions') {
+                if ($status['new'] > 0) {
+                    $class .= ' has-new';
+                    $badge = '<span class="new-count" aria-label="' . $status['new'] . ' new">' . $status['new'] . '</span>';
+                } elseif ($status['running']) {
+                    $class .= ' is-searching';
+                    $badge = '<span class="searching-dot" aria-label="Searching"></span>';
+                }
+            }
+            if ($page === 'liked' && $status['drops'] > 0) {
+                $class .= ' has-new';
+                $badge = '<span class="new-count" aria-label="' . $status['drops'] . ' price drops">' . $status['drops'] . '</span>';
+            }
+            $hook = ['suggestions' => ' data-suggestions-tab', 'liked' => ' data-shortlist-tab'][$page] ?? '';
+            echo '<a class="' . trim($class) . '" href="' . h(scout_url($page)) . '"' . $hook . '>' . h($label) . $badge . '</a>';
         }
         echo '<a href="' . h(scout_url('logout')) . '">Log out</a></nav>';
     }
@@ -114,6 +130,16 @@ function render_flash(): void
     }
 }
 
+function decision_form(string $field, int $id): string
+{
+    return '<form method="post" class="decide" data-busy="Saving…"><input type="hidden" name="csrf" value="' . h(csrf_token()) . '"><input type="hidden" name="action" value="decide">'
+        . '<input type="hidden" name="' . h($field) . '" value="' . $id . '">'
+        . '<button class="wide" name="decision" value="yes" type="submit">Save to buy</button>'
+        . '<button class="secondary" name="decision" value="good" type="submit">Good pick</button>'
+        . '<button class="secondary no-toggle" type="button">Not for me</button>'
+        . '<div class="no-box" hidden><label>Why not? (optional) <input name="reason" placeholder="Too boxy, wrong colour, too dressy"></label><button name="decision" value="no" type="submit">Send</button></div></form>';
+}
+
 function render_product_card(array $item, string $extra = ''): void
 {
     $url = h(safe_link($item['url'] ?? ''));
@@ -142,6 +168,17 @@ function render_product_card(array $item, string $extra = ''): void
         echo ' <span class="was">' . h(money((float) $item['compare_at_price'], $item['currency'] ?? null)) . '</span>';
     }
     echo '</p>';
+    if (!empty($item['price_drop'])) {
+        echo '<p class="price-drop' . (!empty($item['new_drop']) ? ' fresh' : '') . '">' . h($item['price_drop']) . '</p>';
+    }
+    if (!empty($item['other_colours'])) {
+        $links = [];
+        foreach (array_slice($item['other_colours'], 0, 5) as $other) {
+            $links[] = '<a href="' . h(safe_link($other['url'])) . '" target="_blank" rel="noopener noreferrer">' . h($other['name']) . '</a>';
+        }
+        $more = count($item['other_colours']) - count($links);
+        echo '<p class="reason">Also on sale in ' . implode(', ', $links) . ($more > 0 ? ' and ' . $more . ' more' : '') . '.</p>';
+    }
     if (!empty($item['reason'])) {
         echo '<p class="reason">' . h($item['reason']) . '</p>';
     }

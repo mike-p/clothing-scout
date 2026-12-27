@@ -53,7 +53,7 @@ function tag_normalise(string $tag): string
     if ($kind === 'brand') {
         // Treat A.P.C. and APC, or Nudie Jeans and Nudie, as the same brand.
         $value = str_replace(['.', "'", '’'], '', $value);
-        $value = preg_replace('/\s+jeans$/', '', $value) ?: $value;
+        $value = preg_replace('/\s+(jeans|co|ltd|inc)$/', '', $value) ?: $value;
     }
     if ($kind === 'type' && mb_strlen($value) > 4 && str_ends_with($value, 's') && !str_ends_with($value, 'ss')) {
         $value = mb_substr($value, 0, -1);
@@ -123,6 +123,12 @@ function product_tags(array $product): array
     if (!empty($product['brand'])) {
         $tags[] = tag_normalise('brand:' . $product['brand']);
     }
+    if (!empty($product['retailer'])) {
+        $retailer = tag_normalise('brand:' . $product['retailer']);
+        if ($retailer !== '' && isset(preference_map()[$retailer])) {
+            $tags[] = $retailer;
+        }
+    }
     if (!empty($product['product_type'])) {
         $tags[] = tag_normalise('type:' . $product['product_type']);
     }
@@ -154,7 +160,7 @@ function product_tags(array $product): array
 
 function product_score(array $product): float
 {
-    $score = 0.0;
+    $score = history_score($product);
     foreach (product_tags($product) as $tag) {
         $score += preference_effective($tag);
     }
@@ -236,7 +242,9 @@ function record_feedback(?int $suggestionId, array $product, string $decision, s
 {
     $interpretation = '';
     if ($decision === 'yes') {
-        $weights = array_fill_keys(product_tags($product), 1.2 * $strength);
+        $weights = array_fill_keys(product_tags($product), 1.5 * $strength);
+    } elseif ($decision === 'good') {
+        $weights = array_fill_keys(product_tags($product), 0.9 * $strength);
     } elseif ($reason === '') {
         // No reason given: a light nudge against the item's traits.
         $weights = array_fill_keys(product_tags($product), -0.4);
@@ -276,7 +284,7 @@ function feedback_history(int $limit = 40): array
     $out = [];
     foreach ($stmt->fetchAll() as $row) {
         $out[] = array_filter([
-            'decision' => $row['decision'],
+            'decision' => ['yes' => 'wants to buy', 'good' => 'good pick, not buying', 'no' => 'not for me'][$row['decision']] ?? $row['decision'],
             'item' => $row['title'],
             'brand' => $row['brand'],
             'price' => $row['price'],
@@ -300,6 +308,7 @@ function product_for_prompt(array $product): array
         'was' => !empty($product['on_sale']) ? ($product['compare_at_price'] ?? null) : null,
         'on_sale' => !empty($product['on_sale']) ? true : null,
         'currency' => $product['currency'] ?? null,
+        'in_my_size' => size_fit($product) ? true : null,
         'description' => !empty($product['description']) ? mb_substr((string) $product['description'], 0, 220) : null,
     ], fn($v) => $v !== null && $v !== '');
 }

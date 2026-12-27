@@ -68,6 +68,12 @@ function shop_known_urls(): array
         'asket' => 'https://www.asket.com/',
         'everlane' => 'https://www.everlane.com/',
         'uniqlo u' => 'https://www.uniqlo.com/uk/en/',
+        'rivet & hyde' => 'https://rivetandhide.com/gbp/',
+        'rivet and hyde' => 'https://rivetandhide.com/gbp/',
+        'rivet & hide' => 'https://rivetandhide.com/gbp/',
+        'rivet and hide' => 'https://rivetandhide.com/gbp/',
+        'son of a stag' => 'https://sonofastag.com/',
+        'carhartt wip' => 'https://www.carhartt-wip.com/',
     ];
 }
 
@@ -196,7 +202,13 @@ function shop_ensure_from_url(string $url, ?string $brand = null): ?array
             $brandId = brand_upsert($brand, 'link', $origin);
             $name = $brand;
         } else {
-            // Bought from a multi-brand retailer: watch the brand's own shop.
+            // Bought from a multi-brand retailer: watch the brand's own shop when we know it.
+            $stmt = db()->prepare('SELECT * FROM shops WHERE url = ? OR url LIKE ? LIMIT 1');
+            $stmt->execute([$origin, $origin . '/%']);
+            $retailer = $stmt->fetch();
+            if ($retailer && $known === '') {
+                return $retailer;
+            }
             $brandId = brand_upsert($brand, 'link');
             $stmt = db()->prepare('SELECT s.* FROM shops s WHERE s.brand_id = ? LIMIT 1');
             $stmt->execute([$brandId]);

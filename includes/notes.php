@@ -57,7 +57,7 @@ function note_interpret(string $body): array
         . 'A casual "check this out" about a brand only goes in brands. Add a brand to the profile when they say they like, wear or want to keep following it. '
         . 'hide_brands is only for brands they clearly want gone from their suggestions; also remove those from the profile. A caveat such as "expensive" is not a reason to hide. '
         . 'When the profile changes, give style_summary as 2-3 sentences updating the current style summary, and up to 6 search_ideas that reflect the change. Otherwise leave both empty. '
-        . 'brands lists only brands or shops they want to try, like or love, up to 6. Leave url empty unless you are confident. '
+        . 'brands lists only brands or shops they want to try, like or love, up to 6, including multi-brand stockists and boutiques. Leave url empty unless you are confident. '
         . 'If they mention a street or area, include up to 3 real clothing shops or brands found there. '
         . 'Keep caveats such as a brand being expensive in the summary. '
         . 'If they refer to "this brand" without naming it and the recent suggestions do not make it clear, leave brands empty and say so in the summary. '
@@ -388,7 +388,7 @@ function note_delete(int $id): bool
             continue;
         }
         $key = mb_strtolower((string) $brand['name']);
-        $liked = db()->prepare("SELECT 1 FROM suggestions WHERE status = 'yes' AND lower(brand) = lower(?) LIMIT 1");
+        $liked = db()->prepare("SELECT 1 FROM suggestions WHERE status IN ('yes', 'good') AND lower(brand) = lower(?) LIMIT 1");
         $liked->execute([$brand['name']]);
         if (isset($stillNoted[$key]) || in_array($key, $inBrief, true) || $liked->fetchColumn()) {
             continue;

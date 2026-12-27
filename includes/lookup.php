@@ -188,7 +188,7 @@ function lookup_run(string $url, string $note = ''): array
     db()->prepare('INSERT INTO liked_links(url, note, title, brand, product_json, created_at) VALUES(?, ?, ?, ?, ?, ?)')
         ->execute([$product['url'], $note, $product['title'], $product['brand'] ?? '', json_for_prompt($product), now_iso()]);
     if (!$alreadyLiked) {
-        record_feedback(null, $product, 'yes', $note !== '' ? $note : 'Liked from a pasted link', 1.5);
+        record_feedback(null, $product, 'yes', $note !== '' ? $note : 'Liked from a pasted link', 1.2);
     }
 
     if ($shop && empty($shop['last_checked_at'])) {

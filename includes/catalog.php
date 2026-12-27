@@ -38,10 +38,10 @@ function catalog_upsert_product(?int $shopId, array $product): int
         }
         db()->prepare("UPDATE products SET shop_id = COALESCE(?, shop_id), external_id = COALESCE(?, external_id), title = ?,
             brand = COALESCE(NULLIF(?, ''), brand), product_type = COALESCE(NULLIF(?, ''), product_type), colour = COALESCE(NULLIF(?, ''), colour),
-            image_url = COALESCE(NULLIF(?, ''), image_url), price = ?, compare_at_price = ?, currency = ?, available = COALESCE(?, available), on_sale = ?, last_seen_at = ? WHERE id = ?")
+            image_url = COALESCE(NULLIF(?, ''), image_url), price = ?, compare_at_price = ?, currency = ?, available = CASE WHEN check_status = 'gone' THEN ? ELSE COALESCE(?, available) END, on_sale = ?, last_seen_at = ?, check_status = '' WHERE id = ?")
             ->execute([
                 $fields[0], $fields[1], $fields[3], $fields[4], $fields[5], $fields[6], $fields[7],
-                $fields[8], $fields[9], $fields[10], $fields[11], $fields[12], $fields[13], $id,
+                $fields[8], $fields[9], $fields[10], $fields[11], $fields[11], $fields[12], $fields[13], $id,
             ]);
         if ($newPrice !== null && ($oldPrice === null || abs($oldPrice - $newPrice) > 0.009)) {
             db()->prepare('INSERT INTO price_history(product_id, price, seen_at) VALUES(?, ?, ?)')->execute([$id, $newPrice, $now]);
@@ -65,6 +65,9 @@ function catalog_upsert_product(?int $shopId, array $product): int
 
     db()->prepare("UPDATE products SET description = COALESCE(NULLIF(?, ''), description), retailer = COALESCE(NULLIF(?, ''), retailer), source = CASE WHEN shop_id IS NULL THEN ? ELSE 'shop' END WHERE id = ?")
         ->execute([(string) ($product['description'] ?? ''), (string) ($product['retailer'] ?? ''), (string) ($product['source'] ?? 'shop'), $id]);
+    if (!empty($product['sizes'])) {
+        db()->prepare('UPDATE products SET sizes_json = ? WHERE id = ?')->execute([json_encode($product['sizes'], JSON_UNESCAPED_UNICODE), $id]);
+    }
     return $id;
 }
 
@@ -85,7 +88,8 @@ function catalog_from_shopify_product(array $shop, array $item): ?array
     $variants = is_array($item['variants'] ?? null) ? $item['variants'] : [];
     $price = null;
     $compare = null;
-    $available = false;
+    // Some Shopify pages leave stock out, which is not the same as sold out.
+    $available = null;
     foreach ($variants as $variant) {
         $variantPrice = isset($variant['price']) ? (float) $variant['price'] : null;
         $variantCompare = isset($variant['compare_at_price']) && $variant['compare_at_price'] !== null && $variant['compare_at_price'] !== ''
@@ -95,8 +99,8 @@ function catalog_from_shopify_product(array $shop, array $item): ?array
             $price = $variantPrice;
             $compare = $variantCompare;
         }
-        if (!empty($variant['available'])) {
-            $available = true;
+        if (array_key_exists('available', $variant)) {
+            $available = $available || !empty($variant['available']);
         }
     }
 
@@ -121,6 +125,7 @@ function catalog_from_shopify_product(array $shop, array $item): ?array
         'url' => rtrim($shop['url'], '/') . '/products/' . $handle,
         'title' => (string) ($item['title'] ?? $handle),
         'brand' => $vendor,
+        'retailer' => $shopName !== '' && $vendor !== $shopName ? $shopName : '',
         'product_type' => (string) ($item['product_type'] ?? ''),
         'colour' => catalog_guess_colour((string) ($item['title'] ?? '') . ' ' . (is_array($item['tags'] ?? null) ? implode(' ', $item['tags']) : (string) ($item['tags'] ?? ''))),
         'image_url' => $image,
@@ -128,6 +133,7 @@ function catalog_from_shopify_product(array $shop, array $item): ?array
         'compare_at_price' => $compare,
         'currency' => scout_config()['currency'],
         'available' => $available,
+        'sizes' => sizes_from_shopify($item),
         'on_sale' => $onSale,
         'description' => catalog_text((string) ($item['body_html'] ?? ''), 400),
     ];
@@ -195,7 +201,35 @@ function catalog_fetch_shopify(array $shop, int $page = 1, int $limit = 50): arr
         }
     }
 
-    return ['ok' => true, 'products' => $products, 'source' => $source, 'status' => $response['status']];
+    $currency = catalog_shopify_currency($base);
+    if ($currency !== scout_config()['currency']) {
+        foreach ($products as &$product) {
+            $product['currency'] = $currency;
+        }
+        unset($product);
+    }
+    return ['ok' => true, 'products' => catalog_mark_retailer($products), 'source' => $source, 'status' => $response['status']];
+}
+
+function catalog_shopify_currency(string $base): string
+{
+    $cart = http_get(rtrim($base, '/') . '/cart.js', 6);
+    $json = $cart['ok'] ? json_decode($cart['body'], true) : null;
+    $currency = strtoupper((string) ($json['currency'] ?? ''));
+    return preg_match('/^[A-Z]{3}$/', $currency) ? $currency : scout_config()['currency'];
+}
+
+/** Only treat a shop as a retailer when it stocks several brands. */
+function catalog_mark_retailer(array $products): array
+{
+    $vendors = array_unique(array_map('mb_strtolower', array_column($products, 'brand')));
+    if (count($vendors) < 3) {
+        foreach ($products as &$product) {
+            $product['retailer'] = '';
+        }
+        unset($product);
+    }
+    return $products;
 }
 
 function catalog_extract_json_ld(string $html): array
@@ -281,6 +315,7 @@ function catalog_parse_product_html(string $url, string $html): array
         $product['image_url'] = catalog_scalar($node['image'] ?? '');
         $product['description'] = catalog_text(catalog_scalar($node['description'] ?? ''));
         $product['structured'] = true;
+        $product['sizes'] = sizes_from_json_ld($node);
         $offers = $node['offers'] ?? null;
         if (isset($offers[0]) && is_array($offers[0])) {
             $offers = $offers[0];
@@ -307,6 +342,11 @@ function catalog_parse_product_html(string $url, string $html): array
         $priceMeta = catalog_meta($html, 'product:price:amount') ?: catalog_meta($html, 'og:price:amount');
         if ($priceMeta !== '') {
             $product['price'] = (float) $priceMeta;
+            $metaCurrency = catalog_meta($html, 'product:price:currency') ?: catalog_meta($html, 'og:price:currency');
+            if ($metaCurrency !== '') {
+                $product['currency'] = strtoupper($metaCurrency);
+                $product['meta_price'] = true;
+            }
         }
     }
     if ($product['title'] === '' && preg_match('#<title>(.*?)</title>#is', $html, $match)) {
@@ -452,9 +492,21 @@ function catalog_sale_link(string $html): string
 
 function catalog_fits_department(array $product): bool
 {
-    $department = style_get()['department'] ?? 'unknown';
+    static $department = 'unknown';
+    if ($department === 'unknown') {
+        $department = style_get()['department'] ?? 'unknown';
+    }
     $text = strtolower(($product['title'] ?? '') . ' ' . ($product['product_type'] ?? '') . ' ' . basename((string) parse_url((string) ($product['url'] ?? ''), PHP_URL_PATH)));
     if (preg_match('/\b(kids?|children|baby|toddler)\b/', $text)) {
+        return false;
+    }
+    // Leave out accessories, homeware and other non-clothing that multi-brand shops also stock.
+    $type = strtolower((string) ($product['product_type'] ?? ''));
+    $kind = strtolower(($product['title'] ?? '') . ' ' . $type . ' ' . ($product['brand'] ?? ''));
+    if (preg_match('/accessor|lifestyle|lifestore|non.?apparel|homeware|home goods|publication|magazine|\bbooks?\b|jewel|eyewear|headwear|\bhats?\b|\bcaps?\b|\bbags?\b|luggage|fragrance|grooming|stationery|objects?/', $type)) {
+        return false;
+    }
+    if (preg_match('/\b(gift ?card|gift voucher|key ?chains?|keyrings?|bracelets?|necklaces?|earrings?|pendants?|sterling silver|wallets?|bandanas?|socks?|underwear|boxer briefs|candles?|incense|ceramics?|mugs?|stickers?|sunglasses|eyewear|towels?|blankets?|tote|backpack|beanie|scarf|scarves|gloves|belts?|magazines?|card holder|washbag|gift set|hemming|stitching service)\b/', $kind)) {
         return false;
     }
     $women = (bool) preg_match('/\b(women|womens|woman|female|ladies|skirt|dress(?![ -](shirt|trouser|pant|shoe))|blouse|bra|leggings)\b/', $text);
@@ -475,16 +527,16 @@ function catalog_browse_link(string $html): string
     $bestScore = 0;
     foreach (array_unique($m[1]) as $href) {
         $href = html_entity_decode($href);
-        $path = strtolower((string) parse_url($href, PHP_URL_PATH));
+        $path = preg_replace('/\.html?$/i', '', strtolower((string) parse_url($href, PHP_URL_PATH))) ?? '';
         $women = (bool) preg_match('/women|ladies|female/', $path);
         $men = !$women && (bool) preg_match('/(^|[\/-])(men|mens|male)([\/-]|$)/', $path);
         if (($department === 'menswear' && $women) || ($department === 'womenswear' && $men) || str_contains($path, 'kids')) {
             continue;
         }
         $score = 0;
-        if (preg_match('#(new-arrivals|new-in|whats-new|new)/?$#', $path)) {
+        if (preg_match('#(new-arrivals|new-in|just-in|whats-new|new)/?$#', $path)) {
             $score = 3;
-        } elseif (preg_match('#/(men|mens|male|women|womens|female|all|shop|clothing)/?$#', $path)) {
+        } elseif (preg_match('#/(men|mens|male|women|womens|female|all|shop|clothing|apparel)/?$#', $path)) {
             $score = 2;
         }
         if ($score && (($department === 'menswear' && $men) || ($department === 'womenswear' && $women))) {
@@ -518,6 +570,27 @@ function catalog_fetch_html_shop(array $shop, int $limit = 30): array
             if ($page['ok']) {
                 foreach (catalog_products_from_listing($shop, $page['url'], $page['body']) as $product) {
                     $products[$product['url']] = $product;
+                }
+            }
+        }
+    }
+
+    // Multi-brand shops carry a lot, so also browse a rotating page of their clothing.
+    if (array_filter($products, fn($p) => !empty($p['retailer'])) && preg_match('#href=["\']([^"\'?\#]*/(?:apparel|clothing)(?:\.html?)?/?)["\']#i', $response['body'], $m)) {
+        $cursor = max(1, (int) ($shop['check_cursor'] ?? 0) % 5 + 1);
+        $url = absolute_url($response['url'], $m[1]) . ($cursor > 1 ? '?p=' . $cursor : '');
+        if (origin_of($url) === origin_of($response['url'])) {
+            $page = http_get($url, 10);
+            if ($page['ok']) {
+                $clothing = [];
+                foreach (catalog_products_from_listing($shop, $page['url'], $page['body']) as $product) {
+                    $clothing[$product['url']] = $product;
+                }
+                if (count($clothing) >= 8) {
+                    // Keep new arrivals only from brands that sell clothing here.
+                    $makers = array_flip(array_column($clothing, 'brand'));
+                    $products = array_filter($products, fn($p) => isset($makers[$p['brand']])) + $clothing;
+                    $limit = max($limit, 70);
                 }
             }
         }
@@ -572,15 +645,146 @@ function catalog_search_products(string $query, int $limit = 24): array
     return array_slice($scored, 0, $limit);
 }
 
+/** Split a product title into the style name and its colourway, where the title shows one. */
+function catalog_style_parts(string $title): array
+{
+    $title = trim(preg_replace('/\s+/u', ' ', $title) ?? $title);
+    $garment = '/\b(t-?shirts?|shirts?|overshirts?|jackets?|coats?|overcoats?|jumpers?|sweaters?|sweatshirts?|hoodies?|crewnecks?|cardigans?|knits?|polos?|trousers?|pants?|jeans?|chinos?|shorts|vests?|gilets?|parkas?|blazers?|boots?|shoes?|trainers?|sneakers?|henleys?|fleece|coveralls?|trench|bomber|derby|loafers?|tees?|crew|tops?|suits?|rugby|smocks?|anoraks?|blousons?)\b/iu';
+
+    // "Bomber Jacket | Nylon | Brown"
+    $pipes = explode(' | ', $title);
+    if (count($pipes) >= 3) {
+        return [implode(' ', array_slice($pipes, 0, -1)), end($pipes)];
+    }
+
+    if (preg_match('/^(.+?)\s+[-–—|]\s+(.+)$/u', $title, $m) || preg_match('/^(.+?):\s+(.+)$/u', $title, $m)) {
+        [$head, $tail] = [$m[1], $m[2]];
+        // "Flower Mountain | Yamano 3 - Brown": the first part is a label.
+        if (preg_match('/^(.+?)\s+[-–—]\s+(.+)$/u', $tail, $inner) && !preg_match($garment, $head)) {
+            return [$head . ' ' . $inner[1], $inner[2]];
+        }
+        // "Whiting - Navy Check Overshirt": the style name comes first.
+        if (!preg_match($garment, $head) && preg_match($garment, $tail, $g, PREG_OFFSET_CAPTURE)) {
+            $end = $g[0][1] + strlen($g[0][0]);
+            $rest = trim(substr($tail, $end));
+            return [$head . ' ' . $g[0][0], trim(substr($tail, 0, $g[0][1]) . ' ' . $rest)];
+        }
+        if (mb_strlen($tail) <= 50) {
+            return [$head, $tail];
+        }
+    }
+    if (preg_match('/^(.+?)\s+in\s+(.+)$/iu', $title, $m) && preg_match($garment, $m[1])) {
+        return [$m[1], $m[2]];
+    }
+
+    // Trailing colour words, e.g. "Harris Field Jacket Cotton Black".
+    $words = explode(' ', $title);
+    $colourWords = array_merge(catalog_colours(), ['sage', 'claret', 'wine', 'chestnut', 'espresso', 'cognac', 'moss', 'forest', 'dark', 'light', 'deep', 'pale', 'off', 'off-white', 'natural', 'sand', 'tobacco', 'multi', 'multicolour', 'marl', 'heather', 'fawn', 'taupe', 'mustard', 'teal', 'lilac', 'violet', 'cobalt', 'ink', 'loden', 'bottle', 'army', 'racing', 'midnight', 'ivory', 'ecru', 'oatmeal', 'and', '&', 'stripe', 'check', 'plaid', 'mens', 'men\'s']);
+    $tail = [];
+    while (count($words) > 2) {
+        $word = mb_strtolower(end($words));
+        $bits = preg_split('#[/]#', $word) ?: [$word];
+        $isColour = !array_filter($bits, fn($b) => !in_array($b, $colourWords, true));
+        if (!$isColour) {
+            break;
+        }
+        array_unshift($tail, array_pop($words));
+    }
+    $isColourway = fn(string $c) => $c !== '' && (catalog_guess_colour($c) !== '' || preg_match('/sage|claret|wine|chestnut|espresso|cognac|moss|natural|sand|multi|fawn|taupe|mustard|teal|lilac|violet|cobalt|loden|ivory/i', $c));
+    $colourway = implode(' ', $tail);
+    if ($isColourway($colourway)) {
+        return [implode(' ', $words), $colourway];
+    }
+
+    // Leading colour words, e.g. "Dark Grey Corduroy Utility Jacket".
+    $words = explode(' ', $title);
+    $lead = [];
+    $leadWords = array_diff(array_merge($colourWords, ['mid', 'sky', 'bright']), ['stripe', 'check', 'plaid', 'mens', 'men\'s']);
+    while (count($words) > 2 && !array_filter(explode('/', mb_strtolower($words[0])), fn($b) => !in_array($b, $leadWords, true))) {
+        $lead[] = array_shift($words);
+    }
+    $colourway = implode(' ', $lead);
+    if ($isColourway($colourway)) {
+        return [implode(' ', $words), $colourway];
+    }
+    return [$title, ''];
+}
+
+/** The colourway of a product, falling back to the end of its URL. */
+function catalog_colourway(array $product): string
+{
+    $colour = catalog_style_parts((string) ($product['title'] ?? ''))[1];
+    if ($colour !== '') {
+        return $colour;
+    }
+    $slug = strtolower(basename((string) parse_url((string) ($product['url'] ?? ''), PHP_URL_PATH)));
+    $slug = preg_replace('/\.html?$/', '', $slug) ?? $slug;
+    $words = preg_split('/[^a-z0-9]+/', mb_strtolower((string) ($product['title'] ?? '')), -1, PREG_SPLIT_NO_EMPTY) ?: [];
+    $last = end($words);
+    if ($last && preg_match('/(?:^|-)' . preg_quote($last, '/') . '-([a-z]+(?:-[a-z]+){0,3})$/', $slug, $m)) {
+        return ucwords(str_replace('-', ' ', $m[1]));
+    }
+    return ucwords((string) ($product['colour'] ?? ''));
+}
+
+function catalog_style_key(array $product): string
+{
+    [$style] = catalog_style_parts((string) ($product['title'] ?? ''));
+    $brand = suggestions_brand_key((string) ($product['brand'] ?? ''));
+    return $brand . '|' . (preg_replace('/[^\p{L}\p{N}]/u', '', mb_strtolower($style)) ?? $style);
+}
+
 function products_on_sale(int $limit = 30): array
 {
-    $rows = db()->query('SELECT * FROM products WHERE on_sale = 1 AND (available IS NULL OR available = 1) ORDER BY last_seen_at DESC LIMIT 200')->fetchAll();
-    $rows = array_values(array_filter($rows, fn($row) => empty($row['brand']) || !brand_is_blocked((string) $row['brand'])));
+    $rows = db()->query('SELECT * FROM products WHERE on_sale = 1 AND (available IS NULL OR available = 1) ORDER BY last_seen_at DESC LIMIT 1500')->fetchAll();
+    $decided = [];
+    foreach (db()->query("SELECT url, title, brand FROM suggestions WHERE status IN ('yes', 'good', 'no', 'removed')") as $done) {
+        $decided[url_key((string) $done['url'])] = true;
+        $decided[catalog_style_key($done)] = true;
+    }
+    $rows = array_values(array_filter($rows, fn($row) => size_fit($row) !== false && !isset($decided[url_key((string) $row['url'])])
+        && !isset($decided[catalog_style_key($row)])
+        && (empty($row['brand']) || !brand_is_blocked((string) $row['brand']))));
     foreach ($rows as &$row) {
         $row['score'] = product_score($row);
     }
     unset($row);
     $rows = array_values(array_filter($rows, fn($row) => $row['score'] > -1));
     usort($rows, fn($a, $b) => $b['score'] <=> $a['score']);
-    return array_slice($rows, 0, $limit);
+    // Show one colour of each item and a mix of brands.
+    $picked = [];
+    $perBrand = [];
+    foreach ($rows as $row) {
+        if (($row['currency'] && $row['currency'] !== scout_config()['currency']) || !catalog_fits_department($row)) {
+            continue;
+        }
+        $style = catalog_style_key($row);
+        if (isset($picked[$style])) {
+            $colour = catalog_colourway($row);
+            $taken = array_map('mb_strtolower', array_column($picked[$style]['other_colours'], 'name'));
+            $taken[] = mb_strtolower(catalog_colourway($picked[$style]));
+            if ($colour !== '' && in_array(mb_strtolower($colour), $taken, true)) {
+                continue;
+            }
+            $picked[$style]['other_colours'][] = ['name' => $colour ?: 'another version', 'url' => $row['url'], 'price' => $row['price']];
+            continue;
+        }
+        $key = suggestions_brand_key($row['brand'] ?? '');
+        if (($perBrand[$key] ?? 0) >= 3 || count($picked) >= $limit) {
+            continue;
+        }
+        $perBrand[$key] = ($perBrand[$key] ?? 0) + 1;
+        $row['other_colours'] = [];
+        $picked[$style] = $row;
+    }
+    foreach ($picked as &$row) {
+        if ($row['other_colours'] && catalog_style_parts((string) $row['title'])[1] === '') {
+            $colour = catalog_colourway($row);
+            if ($colour !== '') {
+                $row['title'] .= ' – ' . $colour;
+            }
+        }
+    }
+    unset($row);
+    return array_values($picked);
 }

@@ -2,35 +2,190 @@
 
 declare(strict_types=1);
 
-/** Pull a few listings from brands Claude suggested exploring. */
-function discover_nearby_brands(int $count = 2): int
+/** Brands and shops waiting to be explored. */
+function discover_queue(): array
 {
-    $known = array_map(fn($b) => mb_strtolower($b['name']), brands_all());
-    $nearby = array_values(array_filter(style_ensure()['nearby_brands'] ?? [], fn($b) => !empty($b['url']) && !in_array(mb_strtolower($b['brand']), $known, true)));
-    if (!$nearby) {
-        return 0;
+    $raw = setting_get('explore_queue');
+    $queue = $raw === null ? (style_get()['nearby_brands'] ?? []) : (json_decode($raw, true) ?: []);
+    $known = [];
+    foreach (brands_all() as $brand) {
+        $known[tag_normalise('brand:' . $brand['name'])] = true;
     }
-    $cursor = (int) setting_get('nearby_cursor', '0');
-    $picked = [];
-    for ($i = 0; $i < min($count, count($nearby)); $i++) {
-        $brand = $nearby[($cursor + $i) % count($nearby)];
-        $picked[rtrim($brand['url'], '/') . '/'] = $brand['brand'];
-    }
-    setting_set('nearby_cursor', (string) (($cursor + $count) % count($nearby)));
+    return array_values(array_filter($queue, fn($b) => !empty($b['url']) && !isset($known[tag_normalise('brand:' . $b['brand'])])));
+}
 
+function discover_refill(): array
+{
+    $tried = json_decode((string) setting_get('explore_tried', '[]'), true) ?: [];
+    $tried = array_values(array_unique(array_merge(array_column(style_get()['nearby_brands'] ?? [], 'brand'), $tried)));
+    $triedKeys = array_flip(array_map(fn($n) => tag_normalise('brand:' . $n), $tried));
+    $context = style_context();
+    $json = claude_json(
+        'You widen a UK shopper\'s clothing search. Suggest 10 new places to look that are not already watched or tried. '
+        . 'Mix independent brands with multi-brand stockists and boutiques that sell to the UK in GBP. Include at least three multi-brand stockists. '
+        . 'Make about half close to their taste and half more adventurous: different countries, less obvious labels, bolder fabrics or cuts that could still work for them. '
+        . 'Prefer shops with their own online store. Return {"places":[{"brand":"name","url":"https://official-shop","why":"short reason"}]}.',
+        json_for_prompt([
+            'brief' => $context['brief'],
+            'style' => $context['style']['summary'] ?? '',
+            'notes' => array_slice($context['notes'], 0, 8),
+            'purchase_history' => $context['purchase_history']['summary'] ?? '',
+            'watched' => array_column(brands_all(), 'name'),
+            'tried' => array_slice($tried, -80),
+        ])
+    );
+    $places = [];
+    foreach (array_slice(is_array($json['places'] ?? null) ? $json['places'] : [], 0, 10) as $place) {
+        $name = is_array($place) ? mb_substr(trim((string) ($place['brand'] ?? '')), 0, 80) : '';
+        if ($name === '' || brand_find($name) || isset($triedKeys[tag_normalise('brand:' . $name)])) {
+            continue;
+        }
+        $tried[] = $name;
+        $url = shop_known_urls()[mb_strtolower($name)] ?? safe_link($place['url'] ?? '');
+        if ($url !== '' && is_public_url($url)) {
+            $places[$url] = ['brand' => $name, 'url' => $url, 'why' => mb_substr(trim((string) ($place['why'] ?? '')), 0, 160)];
+        }
+    }
+    setting_set('explore_tried', json_encode(array_slice($tried, -150)));
+
+    $verified = [];
+    foreach (http_get_many(array_keys($places), 6) as $url => $page) {
+        if ($page['ok'] && shop_page_matches_brand($page, $places[$url]['brand'])) {
+            $verified[] = $places[$url];
+        }
+    }
+    $queue = array_merge(discover_queue(), $verified);
+    setting_set('explore_queue', json_for_prompt($queue));
+    return $queue;
+}
+
+/** Pull listings from a few brands or shops the scout has not explored yet. */
+function discover_nearby_brands(int $count = 4): int
+{
+    style_ensure();
+    $queue = discover_queue();
+    if (count($queue) < $count && claude_available()) {
+        $queue = discover_refill();
+    }
+    $picked = [];
+    foreach (array_splice($queue, 0, $count) as $place) {
+        $picked[rtrim($place['url'], '/')] = $place['brand'];
+    }
+    setting_set('explore_queue', json_for_prompt($queue));
+
+    $feeds = [];
+    foreach ($picked as $url => $name) {
+        $feeds[$url . '/products.json?limit=150'] = $url;
+    }
     $saved = 0;
-    foreach (http_get_many(array_keys($picked), 8) as $url => $page) {
+    $budget = profile_budget_max();
+    $store = function (array $rows) use (&$saved, $budget) {
+        $kept = 0;
+        $perBrand = [];
+        $multi = (bool) array_filter($rows, fn($r) => !empty($r['retailer']));
+        foreach ($rows as $row) {
+            if ($kept >= 24) {
+                break;
+            }
+            $brand = suggestions_brand_key((string) $row['brand']);
+            if ($multi && ($perBrand[$brand] ?? 0) >= 4) {
+                continue;
+            }
+            if ($row['price'] === null || $row['available'] === false || ($budget !== null && $row['price'] > $budget * 1.3)
+                || !catalog_fits_department($row) || brand_is_blocked((string) $row['brand'])) {
+                continue;
+            }
+            $perBrand[$brand] = ($perBrand[$brand] ?? 0) + 1;
+            catalog_upsert_product(null, ['source' => 'nearby'] + $row);
+            $kept++;
+        }
+        $saved += $kept;
+    };
+    $html = [];
+    foreach (http_get_many(array_keys($feeds), 8) as $feed => $page) {
+        $url = $feeds[$feed];
+        $json = $page['ok'] ? json_decode($page['body'], true) : null;
+        if (!is_array($json['products'] ?? null) || !$json['products']) {
+            $html[$url . '/'] = $picked[$url];
+            continue;
+        }
+        if (catalog_shopify_currency($url) !== scout_config()['currency']) {
+            continue;
+        }
+        $rows = [];
+        foreach ($json['products'] as $item) {
+            $row = is_array($item) ? catalog_from_shopify_product(['url' => $url, 'name' => $picked[$url]], $item) : null;
+            if ($row) {
+                $rows[] = $row;
+            }
+        }
+        $store(catalog_mark_retailer($rows));
+    }
+    foreach (http_get_many(array_keys($html), 8) as $url => $page) {
         if (!$page['ok']) {
             continue;
         }
-        $rows = catalog_products_from_listing(['url' => $url, 'name' => $picked[$url]], $page['url'], $page['body']);
-        foreach (array_slice($rows, 0, 15) as $row) {
-            if ($row['price'] === null || !catalog_fits_department($row)) {
+        $shop = ['url' => $url, 'name' => $html[$url]];
+        $rows = array_filter(catalog_products_from_listing($shop, $page['url'], $page['body']), fn($r) => $r['price'] !== null);
+        if (count($rows) < 6) {
+            $more = catalog_browse_link($page['body']);
+            $moreUrl = $more !== '' ? absolute_url($page['url'], $more) : '';
+            if ($moreUrl !== '' && origin_of($moreUrl) === origin_of($page['url'])) {
+                $listing = http_get($moreUrl, 8);
+                if ($listing['ok']) {
+                    $rows = array_merge($rows, catalog_products_from_listing($shop, $listing['url'], $listing['body']));
+                }
+            }
+        }
+        $store($rows);
+    }
+    return $saved;
+}
+
+/** Read products from shop listing pages that turned up in a web search. */
+function discover_from_search_pages(array $sources, int $pages = 3): int
+{
+    $urls = [];
+    $hosts = [];
+    foreach ($sources as $source) {
+        $url = safe_link($source['url']);
+        $host = preg_replace('/^www\./', '', strtolower((string) parse_url($url, PHP_URL_HOST))) ?? '';
+        if ($url === '' || isset($hosts[$host]) || listing_product_key($url) !== '') {
+            continue;
+        }
+        if (preg_match('/reddit|youtube|wikipedia|pinterest|instagram|facebook|tiktok|gq|esquire|mrporter|endclothing|asos|amazon|ebay|etsy|vinted|lyst|google|zalando|farfetch|ssense|nordstrom|macys|johnlewis|next\.co/', $host)) {
+            continue;
+        }
+        if (!preg_match('#/(collections?|categor(y|ies)|shop|products|c|men|mens|sale|brands?)/#i', (string) parse_url($url, PHP_URL_PATH))) {
+            continue;
+        }
+        $hosts[$host] = true;
+        $urls[] = $url;
+        if (count($urls) >= $pages) {
+            break;
+        }
+    }
+    $saved = 0;
+    foreach (http_get_many($urls, 8) as $url => $page) {
+        if (!$page['ok']) {
+            continue;
+        }
+        $name = catalog_meta($page['body'], 'og:site_name');
+        if ($name === '') {
+            continue;
+        }
+        $kept = 0;
+        foreach (catalog_products_from_listing(['url' => $page['url'], 'name' => $name], $page['url'], $page['body']) as $row) {
+            if ($kept >= 12) {
+                break;
+            }
+            if ($row['price'] === null || $row['image_url'] === '' || !catalog_fits_department($row) || brand_is_blocked((string) $row['brand'])) {
                 continue;
             }
-            catalog_upsert_product(null, $row + ['source' => 'nearby']);
-            $saved++;
+            catalog_upsert_product(null, ['source' => 'nearby'] + $row);
+            $kept++;
         }
+        $saved += $kept;
     }
     return $saved;
 }
@@ -164,6 +319,7 @@ function discover_accept(array $items, array $sources, int $limit = 8): array
             }
             $item['image_url'] = $parsed['image_url'];
             $item['description'] = $parsed['description'] ?? '';
+            $item['sizes'] = $parsed['sizes'] ?? null;
             if (!empty($parsed['structured']) && $parsed['price'] !== null) {
                 if ($item['compare_at_price'] !== null && ($parsed['currency'] !== $item['currency'] || $item['compare_at_price'] <= $parsed['price'])) {
                     $item['compare_at_price'] = null;

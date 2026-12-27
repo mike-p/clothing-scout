@@ -19,6 +19,7 @@ function db(): PDO
         PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
         PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
     ]);
+    $pdo->exec('PRAGMA busy_timeout = 5000');
     $pdo->exec('PRAGMA foreign_keys = ON');
     $pdo->exec('PRAGMA journal_mode = WAL');
     db_migrate($pdo);
@@ -174,6 +175,12 @@ SQL);
     db_add_column($pdo, 'products', 'source', "TEXT NOT NULL DEFAULT 'shop'");
     db_add_column($pdo, 'suggestions', 'retailer', 'TEXT');
     db_add_column($pdo, 'suggestions', 'currency', 'TEXT');
+    db_add_column($pdo, 'suggestions', 'saved_price', 'REAL');
+    db_add_column($pdo, 'suggestions', 'seen_price', 'REAL');
+    db_add_column($pdo, 'suggestions', 'alerted_price', 'REAL');
+    db_add_column($pdo, 'products', 'sizes_json', 'TEXT');
+    db_add_column($pdo, 'products', 'check_status', "TEXT NOT NULL DEFAULT ''");
+    db_add_column($pdo, 'products', 'check_tried_at', 'TEXT');
     db_add_column($pdo, 'feedback', 'product_url', 'TEXT');
     db_add_column($pdo, 'feedback', 'product_title', 'TEXT');
     db_add_column($pdo, 'feedback', 'interpretation', 'TEXT');

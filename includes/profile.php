@@ -213,6 +213,7 @@ function style_context(): array
 function style_rules(): string
 {
     return 'Use the shopper context. Respect their department, sizes and budget. '
+        . 'In recent_feedback, "wants to buy" is the strongest approval and "good pick, not buying" is also positive. '
         . 'Treat feedback as guidance that fades with age: recent reasons matter most, and older rejections can be revisited. '
         . 'Act on their notes, especially recent ones. '
         . 'Use purchase_history as background on what they actually buy and wear; avoid suggesting items they already own. '

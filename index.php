@@ -69,26 +69,50 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 
     if ($action === 'generate') {
-        $count = suggestions_generate(6, !empty($_POST['wide']));
-        flash_set($count ? 'Fresh suggestions are ready.' : 'No new suggestions found. Try adding a brand on your Profile.');
-        scout_redirect('suggestions');
+        $jobId = suggestion_job_queue(!empty($_POST['wide']));
+        if ($jobId === null || suggestion_job_spawn($jobId)) {
+            scout_redirect('suggestions');
+        }
+        // No separate process available: answer the browser, then keep working here.
+        ignore_user_abort(true);
+        session_write_close();
+        while (ob_get_level() > 0) {
+            ob_end_clean();
+        }
+        header('Location: ' . scout_url('suggestions'), true, 303);
+        header('Content-Length: 0');
+        header('Connection: close');
+        if (function_exists('fastcgi_finish_request')) {
+            fastcgi_finish_request();
+        } else {
+            flush();
+        }
+        suggestion_job_run($jobId);
+        exit;
     }
 
     if ($action === 'decide') {
         $decision = (string) ($_POST['decision'] ?? '');
         $reason = trim((string) ($_POST['reason'] ?? ''));
-        if (in_array($decision, ['yes', 'no'], true)) {
-            $learned = suggestion_decide((int) ($_POST['suggestion_id'] ?? 0), $decision, $reason);
+        if (in_array($decision, ['yes', 'good', 'no'], true)) {
+            $reason = $decision === 'no' ? $reason : '';
+            $learned = isset($_POST['product_id'])
+                ? product_decide((int) $_POST['product_id'], $decision, $reason)
+                : suggestion_decide((int) ($_POST['suggestion_id'] ?? 0), $decision, $reason);
             if ($learned !== null) {
-                flash_set($decision === 'yes' ? 'Saved to Liked.' : ('Saved the no.' . ($learned !== '' ? ' Learned: ' . $learned : '')));
+                flash_set(match ($decision) {
+                    'yes' => 'Saved to your Shortlist.',
+                    'good' => 'Noted as a good pick.',
+                    default => 'Noted that it is not for you.' . ($learned !== '' ? ' Learned: ' . $learned : ''),
+                });
             }
         }
-        scout_redirect('suggestions');
+        scout_redirect($page === 'sales' ? 'sales' : 'suggestions');
     }
 
     if ($action === 'unlike') {
         suggestion_unlike((int) ($_POST['suggestion_id'] ?? 0));
-        flash_set('Removed from Liked.');
+        flash_set('Removed from your Shortlist.');
         scout_redirect('liked');
     }
 
@@ -102,6 +126,20 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         brand_allow((string) ($_POST['brand'] ?? ''));
         flash_set('That brand can appear again.');
         scout_redirect('profile');
+    }
+
+    if ($action === 'check_prices') {
+        @set_time_limit(90);
+        $updated = watch_recheck_saved(20, 3600);
+        $drops = shortlist_new_drops();
+        flash_set($drops ? ($drops === 1 ? 'One item has come down.' : $drops . ' items have come down.')
+            : ($updated ? 'Prices checked. No new reductions.' : 'No prices were updated. They may have been checked in the last hour, or the shops could not be read.'));
+        scout_redirect('liked');
+    }
+
+    if ($action === 'save_alert') {
+        flash_set(alert_save((string) ($_POST['alert_email'] ?? '')));
+        scout_redirect('liked');
     }
 
     if ($action === 'check_shops') {
@@ -128,28 +166,46 @@ if ($page === 'setup') {
     exit;
 }
 
+if ($page === 'status') {
+    session_write_close();
+    header('Content-Type: application/json');
+    header('Cache-Control: no-store');
+    echo json_encode(suggestions_status());
+    exit;
+}
+
 if ($page === 'suggestions') {
+    $searching = suggestion_job_active();
+    $latest = suggestions_latest_id();
     $pending = suggestions_pending();
+    suggestions_mark_seen($latest);
+    $outcome = $searching ? '' : suggestion_job_take_message();
     render_header('Suggestions', 'suggestions');
     render_flash();
-    echo '<section class="panel"><div class="row"><div><h1>Suggestions</h1><p>Yes saves an item to Liked. Yes and no also help the scout learn your taste, and a reason with a no helps more.</p></div>';
-    echo '<form method="post" class="stack" data-busy="Finding suggestions… this can take a minute"><input type="hidden" name="csrf" value="' . h(csrf_token()) . '"><input type="hidden" name="action" value="generate">';
-    if (claude_available()) {
-        echo '<label class="check"><input type="checkbox" name="wide" value="1" checked> Search the wider web</label>';
+    if ($outcome !== '') {
+        echo '<p class="flash">' . h($outcome) . '</p>';
     }
-    echo '<button type="submit">Get suggestions</button></form></div>';
+    echo '<section class="panel"><div class="row"><div><h1>Suggestions</h1><p>Save to buy adds an item to your Shortlist. Good pick means the scout was on track. Every answer helps it learn your taste.</p></div>';
+    if ($searching) {
+        echo '<div class="stack searching" role="status"><p>Finding suggestions in the background. You can use the rest of the scout while it works.</p>';
+        echo '<a class="shop-link" href="' . h(scout_url('suggestions')) . '" hidden data-show-new>Show new suggestions</a></div></div>';
+    } else {
+        echo '<form method="post" class="stack" data-busy="Starting…"><input type="hidden" name="csrf" value="' . h(csrf_token()) . '"><input type="hidden" name="action" value="generate">';
+        if (claude_available()) {
+            echo '<label class="check"><input type="checkbox" name="wide" value="1" checked> Search the wider web</label>';
+        }
+        echo '<button type="submit">Get suggestions</button></form></div>';
+    }
     render_note_form();
     echo '</section>';
     if (!$pending) {
-        echo '<p class="empty">No open suggestions. Get a batch to see what the scout finds for you.</p>';
+        if (!$searching) {
+            echo '<p class="empty">No open suggestions. Get a batch to see what the scout finds for you.</p>';
+        }
     } else {
         echo '<div class="grid">';
         foreach ($pending as $item) {
-            $extra = '<form method="post" class="decide" data-busy="Saving…"><input type="hidden" name="csrf" value="' . h(csrf_token()) . '"><input type="hidden" name="action" value="decide"><input type="hidden" name="suggestion_id" value="' . h((string) $item['id']) . '">';
-            $extra .= '<button name="decision" value="yes" type="submit">Yes</button>';
-            $extra .= '<button class="secondary no-toggle" type="button">No</button>';
-            $extra .= '<div class="no-box" hidden><label>Why not? (optional) <input name="reason" placeholder="Too boxy, wrong colour, too dressy"></label><button name="decision" value="no" type="submit">Save no</button></div></form>';
-            render_product_card($item, $extra);
+            render_product_card($item, decision_form('suggestion_id', (int) $item['id']));
         }
         echo '</div>';
     }
@@ -159,11 +215,18 @@ if ($page === 'suggestions') {
 
 if ($page === 'liked') {
     $liked = suggestions_liked();
-    render_header('Liked', 'liked');
+    shortlist_mark_seen();
+    render_header('Shortlist', 'liked');
     render_flash();
-    echo '<section class="panel"><h1>Liked</h1><p>Things you liked and might buy. Prices refresh with the weekly check.</p></section>';
+    echo '<section class="panel"><div class="row"><div><h1>Shortlist</h1><p>Things you might buy. The weekly check refreshes prices and flags anything that has come down since you saved it.</p></div>';
+    if ($liked) {
+        echo '<form method="post" data-busy="Checking prices…"><input type="hidden" name="csrf" value="' . h(csrf_token()) . '"><input type="hidden" name="action" value="check_prices"><button class="secondary" type="submit">Check prices now</button></form>';
+    }
+    echo '</div><form method="post" class="note-form" data-busy="Saving…"><input type="hidden" name="csrf" value="' . h(csrf_token()) . '"><input type="hidden" name="action" value="save_alert">';
+    echo '<input type="email" name="alert_email" aria-label="Email for price drops" placeholder="Email me when a price drops" value="' . h(alert_email()) . '">';
+    echo '<button class="secondary" type="submit">Save</button></form></section>';
     if (!$liked) {
-        echo '<p class="empty">Nothing here yet. Say yes to a suggestion and it will be kept here.</p>';
+        echo '<p class="empty">Nothing here yet. Choose Save to buy on Suggestions or Sales and it will be kept here.</p>';
     } else {
         echo '<div class="grid">';
         foreach ($liked as $item) {
@@ -196,7 +259,7 @@ if ($page === 'sales') {
     } else {
         echo '<div class="grid">';
         foreach ($sales as $item) {
-            render_product_card($item);
+            render_product_card($item, decision_form('product_id', (int) $item['id']));
         }
         echo '</div>';
     }
@@ -246,8 +309,7 @@ if ($page === 'profile') {
         echo '</ul></section>';
     }
 
-    $knownBrands = array_map(fn($b) => mb_strtolower($b['name']), brands_all());
-    $explore = array_filter($style['nearby_brands'] ?? [], fn($n) => !in_array(mb_strtolower($n['brand']), $knownBrands, true));
+    $explore = discover_queue();
     if ($explore) {
         echo '<section class="panel"><h2>Brands to explore</h2><ul class="list">';
         foreach ($explore as $near) {
@@ -283,9 +345,9 @@ if ($page === 'profile') {
     }
     echo '</div></section>';
 
-    $history = array_filter(feedback_history(30), fn($f) => $f['decision'] === 'no' && !empty($f['reason']));
+    $history = array_filter(feedback_history(30), fn($f) => $f['decision'] === 'not for me' && !empty($f['reason']));
     if ($history) {
-        echo '<section class="panel"><h2>Recent nos</h2><ul class="list">';
+        echo '<section class="panel"><h2>Recent turn-downs</h2><ul class="list">';
         foreach (array_slice($history, 0, 10) as $f) {
             echo '<li><strong>' . h($f['item'] ?? 'Item') . '</strong>: ' . h($f['reason'] ?? '');
             if (!empty($f['learned'])) {
