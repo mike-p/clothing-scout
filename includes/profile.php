@@ -15,6 +15,47 @@ function profile_defaults(): array
     ];
 }
 
+function profile_labels(): array
+{
+    return [
+        'brands' => 'Brands',
+        'clothing_types' => 'Clothes',
+        'sizes' => 'Sizes',
+        'colours_like' => 'Colours you like',
+        'colours_avoid' => 'Colours to avoid',
+        'budget' => 'Budget',
+        'notes' => 'Other notes',
+    ];
+}
+
+const PROFILE_LIST_FIELDS = ['brands' => 'brand', 'clothing_types' => 'type', 'colours_like' => 'colour', 'colours_avoid' => 'colour'];
+
+function profile_store(array $profile): void
+{
+    setting_set('profile_json', json_encode(array_merge(profile_defaults(), $profile), JSON_UNESCAPED_UNICODE));
+}
+
+function profile_item_key(string $field, string $item): string
+{
+    return tag_normalise((PROFILE_LIST_FIELDS[$field] ?? 'detail') . ':' . $item);
+}
+
+/** Add and remove entries in one of the list fields, keeping the rest as written. */
+function profile_list_edit(string $field, string $value, array $add, array $remove): string
+{
+    $drop = array_map(fn($i) => profile_item_key($field, $i), $remove);
+    $items = array_values(array_filter(split_list($value), fn($i) => !in_array(profile_item_key($field, $i), $drop, true)));
+    $have = array_map(fn($i) => profile_item_key($field, $i), $items);
+    foreach ($add as $item) {
+        $key = profile_item_key($field, $item);
+        if ($key !== '' && !in_array($key, $have, true)) {
+            $items[] = $item;
+            $have[] = $key;
+        }
+    }
+    return implode(', ', $items);
+}
+
 function profile_get(): array
 {
     $raw = setting_get('profile_json');
@@ -245,6 +286,17 @@ function brand_upsert(string $name, string $source = 'brief', ?string $shopUrl =
         shop_upsert($name, $resolved, $id);
     }
     return $id;
+}
+
+function brand_find(string $name): ?array
+{
+    $key = tag_normalise('brand:' . $name);
+    foreach (brands_all() as $brand) {
+        if (tag_normalise('brand:' . $brand['name']) === $key) {
+            return $brand;
+        }
+    }
+    return null;
 }
 
 function brand_never_show(string $name): void

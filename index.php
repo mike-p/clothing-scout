@@ -46,26 +46,31 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if ($action === 'save_setup') {
         @set_time_limit(120);
         profile_save($_POST);
+        if ($page === 'profile') {
+            flash_set('Profile saved.');
+            scout_redirect('profile');
+        }
         flash_set('Brief saved. The scout will use this as the starting style.');
         scout_redirect('suggestions');
     }
 
     if ($action === 'add_note') {
         $learned = note_add((string) ($_POST['note'] ?? ''));
-        flash_set($learned === null ? 'Write a note first.' : ('Note saved.' . ($learned !== '' ? ' ' . $learned : '')));
+        $saved = $page === 'profile' && $learned !== '' && claude_available() && setting_get('last_claude_error', '') === '' ? 'Profile updated.' : 'Note saved.';
+        flash_set($learned === null ? 'Write a note first.' : ($saved . ($learned !== '' ? ' ' . $learned : '')));
         scout_redirect($page === 'profile' ? 'profile' : 'suggestions');
     }
 
     if ($action === 'delete_note') {
         if (note_delete((int) ($_POST['note_id'] ?? 0))) {
-            flash_set('Note deleted.');
+            flash_set('Update undone.');
         }
         scout_redirect('profile');
     }
 
     if ($action === 'generate') {
         $count = suggestions_generate(6, !empty($_POST['wide']));
-        flash_set($count ? 'Fresh suggestions are ready.' : 'No new suggestions found. Try adding a brand in Setup.');
+        flash_set($count ? 'Fresh suggestions are ready.' : 'No new suggestions found. Try adding a brand on your Profile.');
         scout_redirect('suggestions');
     }
 
@@ -105,37 +110,20 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         foreach ($report as $row) {
             $bits[] = $row['shop'] . ': ' . $row['status'];
         }
-        flash_set($bits ? implode(' · ', $bits) : 'No shops to check yet. Add brands in Setup.');
+        flash_set($bits ? implode(' · ', $bits) : 'No shops to check yet. Add brands on your Profile.');
         scout_redirect('sales');
     }
 }
 
 if ($page === 'setup') {
-    $profile = profile_get();
+    if (profile_is_ready()) {
+        scout_redirect('profile');
+    }
     render_header('Setup', 'setup');
     render_flash();
-    echo '<section class="panel"><h1>Your brief</h1><p>Start with brands you already wear and the kinds of clothes you like. You can refine this later with yes or no answers.</p>';
-    echo '<form method="post" class="stack" data-busy="Reading your brief…"><input type="hidden" name="csrf" value="' . h(csrf_token()) . '"><input type="hidden" name="action" value="save_setup">';
-    $fields = [
-        'brands' => ['Brands you own or like', 'One per line, or separated by commas'],
-        'clothing_types' => ['Types of clothes', 'Overshirts, merino knits, straight jeans…'],
-        'sizes' => ['Sizes', 'Tops M, waist 32, shoes 9'],
-        'colours_like' => ['Colours you like', 'Navy, ecru, olive'],
-        'colours_avoid' => ['Colours to treat carefully', 'Bright orange, neon'],
-        'budget' => ['Usual budget', 'e.g. 120'],
-        'notes' => ['Anything else', 'Fit notes, occasions, fabrics'],
-    ];
-    foreach ($fields as $name => [$label, $placeholder]) {
-        $tag = in_array($name, ['budget', 'sizes'], true) ? 'input' : 'textarea';
-        echo '<label>' . h($label);
-        if ($tag === 'input') {
-            echo '<input name="' . h($name) . '" value="' . h($profile[$name]) . '" placeholder="' . h($placeholder) . '">';
-        } else {
-            echo '<textarea name="' . h($name) . '" rows="3" placeholder="' . h($placeholder) . '">' . h($profile[$name]) . '</textarea>';
-        }
-        echo '</label>';
-    }
-    echo '<button type="submit">Save brief</button></form></section>';
+    echo '<section class="panel"><h1>Your brief</h1><p>Start with brands you already wear and the kinds of clothes you like. You can change any of this later on your Profile.</p>';
+    render_brief_form(profile_get(), 'Save brief');
+    echo '</section>';
     render_footer();
     exit;
 }
@@ -153,7 +141,7 @@ if ($page === 'suggestions') {
     render_note_form();
     echo '</section>';
     if (!$pending) {
-        echo '<p class="empty">No open suggestions. Get a batch when you want to train the profile.</p>';
+        echo '<p class="empty">No open suggestions. Get a batch to see what the scout finds for you.</p>';
     } else {
         echo '<div class="grid">';
         foreach ($pending as $item) {
@@ -220,45 +208,54 @@ if ($page === 'profile') {
     $profile = profile_get();
     render_header('Profile', 'profile');
     render_flash();
-    echo '<section class="panel"><h1>What it has learned</h1><p>Scores fade over time. A past no loses force, so the scout keeps trying.</p>';
+    echo '<section class="panel"><h1>Your profile</h1>';
+    render_profile_update_form();
     $style = style_get();
     if (!empty($style['summary'])) {
         echo '<p class="summary">' . h($style['summary']) . '</p>';
     } elseif (claude_available()) {
-        echo '<p class="reason">Claude will read your brief the next time you save it or ask for suggestions.</p>';
-    }
-    $knownBrands = array_map(fn($b) => mb_strtolower($b['name']), brands_all());
-    $explore = array_filter($style['nearby_brands'] ?? [], fn($n) => !in_array(mb_strtolower($n['brand']), $knownBrands, true));
-    if ($explore) {
-        echo '<h2>Brands to explore</h2><ul class="list">';
-        foreach ($explore as $near) {
-            $nearUrl = safe_link($near['url'] ?? '');
-            echo '<li><strong>' . ($nearUrl ? '<a href="' . h($nearUrl) . '" target="_blank" rel="noopener noreferrer">' . h($near['brand']) . '</a>' : h($near['brand'])) . '</strong> ' . h($near['why'] ?? '') . '</li>';
-        }
-        echo '</ul>';
+        echo '<p class="reason">Claude will read your brief the next time you ask for suggestions.</p>';
     }
     echo '<dl class="brief">';
-    foreach ($profile as $key => $value) {
-        echo '<div><dt>' . h(str_replace('_', ' ', $key)) . '</dt><dd>' . h($value !== '' ? $value : '—') . '</dd></div>';
+    foreach (profile_labels() as $key => $label) {
+        $value = (string) $profile[$key];
+        if (isset(PROFILE_LIST_FIELDS[$key])) {
+            $value = implode(', ', split_list($value));
+        }
+        echo '<div><dt>' . h($label) . '</dt><dd>' . h($value !== '' ? $value : '—') . '</dd></div>';
     }
-    echo '</dl></section>';
+    echo '</dl>';
+    if (!claude_available()) {
+        echo '<details class="brief-edit"><summary>Edit these details directly</summary>';
+        render_brief_form($profile, 'Save profile');
+        echo '</details>';
+    }
+    echo '</section>';
 
-    echo '<section class="panel"><h2>Your notes</h2>';
-    render_note_form();
     $notes = notes_all();
     if ($notes) {
-        echo '<ul class="list">';
+        echo '<section class="panel"><h2>Your updates</h2><ul class="list">';
         foreach ($notes as $note) {
             echo '<li><strong>' . h($note['body']) . '</strong> <span class="reason">' . h(date('j M', (int) strtotime((string) $note['created_at']))) . '</span>';
-            echo '<form method="post" class="inline"><input type="hidden" name="csrf" value="' . h(csrf_token()) . '"><input type="hidden" name="action" value="delete_note"><input type="hidden" name="note_id" value="' . (int) $note['id'] . '"><button class="secondary" type="submit">Delete</button></form>';
+            echo '<form method="post" class="inline"><input type="hidden" name="csrf" value="' . h(csrf_token()) . '"><input type="hidden" name="action" value="delete_note"><input type="hidden" name="note_id" value="' . (int) $note['id'] . '"><button class="secondary" type="submit">Undo</button></form>';
             if (!empty($note['interpretation'])) {
                 echo '<br><span class="reason">' . h($note['interpretation']) . '</span>';
             }
             echo '</li>';
         }
-        echo '</ul>';
+        echo '</ul></section>';
     }
-    echo '</section>';
+
+    $knownBrands = array_map(fn($b) => mb_strtolower($b['name']), brands_all());
+    $explore = array_filter($style['nearby_brands'] ?? [], fn($n) => !in_array(mb_strtolower($n['brand']), $knownBrands, true));
+    if ($explore) {
+        echo '<section class="panel"><h2>Brands to explore</h2><ul class="list">';
+        foreach ($explore as $near) {
+            $nearUrl = safe_link($near['url'] ?? '');
+            echo '<li><strong>' . ($nearUrl ? '<a href="' . h($nearUrl) . '" target="_blank" rel="noopener noreferrer">' . h($near['brand']) . '</a>' : h($near['brand'])) . '</strong> ' . h($near['why'] ?? '') . '</li>';
+        }
+        echo '</ul></section>';
+    }
 
     echo '<section class="panel"><h2>Brands</h2><ul class="list">';
     foreach (brands_all() as $brand) {
@@ -276,7 +273,7 @@ if ($page === 'profile') {
     $prefs = preference_all_effective();
     $likes = array_slice(array_filter($prefs, fn($p) => $p['score'] >= 0.2), 0, 16);
     $cooled = array_slice(array_reverse(array_filter($prefs, fn($p) => $p['score'] <= -0.2)), 0, 16);
-    echo '<section class="panel"><h2>Preference memory</h2><div class="split">';
+    echo '<section class="panel"><h2>Preference memory</h2><p>Scores fade over time. A past no loses force, so the scout keeps trying.</p><div class="split">';
     foreach (['Leaning towards' => $likes, 'Cooled for now' => $cooled] as $heading => $group) {
         echo '<div><h3>' . h($heading) . '</h3><ul class="list">';
         foreach ($group as $pref) {

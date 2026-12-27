@@ -80,7 +80,11 @@ button:disabled { opacity: .6; cursor: wait; }
 .split { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 16px; }
 .brief { display: grid; gap: 10px; }
 .brief div { display: grid; gap: 2px; }
-.brief dt { color: var(--muted); text-transform: capitalize; }
+.brief dt { color: var(--muted); }
+.profile-update { margin-bottom: 20px; }
+.profile-update button { justify-self: start; }
+.brief-edit { margin-top: 16px; }
+.brief-edit form { margin-top: 12px; }
 .brief dd { margin: 0; white-space: pre-wrap; }
 .list { padding-left: 18px; }
 .list li { margin: 8px 0; }
@@ -89,6 +93,7 @@ button:disabled { opacity: .6; cursor: wait; }
 @media (max-width: 700px) {
   .row, .top-inner { flex-direction: column; align-items: stretch; }
   .note-form { flex-direction: column; }
+  .profile-update button { justify-self: stretch; }
   input, textarea { font-size: 16px; }
   .top { position: static; }
   .top-inner { gap: 8px; padding: 12px 0; }

@@ -39,11 +39,24 @@ function notes_recent_brands(): array
 function note_interpret(string $body): array
 {
     $recent = db()->query('SELECT brand, title FROM suggestions ORDER BY id DESC LIMIT 18')->fetchAll();
+    $profile = profile_get();
+    $style = style_get();
     $json = claude_json(
-        'You interpret a quick note a UK shopper left for their clothing scout. '
-        . 'Return {"summary":"one short sentence describing what you learned",'
+        'You interpret a note a UK shopper left for their clothing scout, and update their profile where the note changes it. '
+        . 'Return {"summary":"one short sentence describing what you learned or changed",'
         . '"brands":[{"brand":"official brand name","url":"https://official-shop or empty"}],'
-        . '"tags":[{"tag":"kind:value","weight":1.0}]}. '
+        . '"tags":[{"tag":"kind:value","weight":1.0}],'
+        . '"add":{"brands":[],"clothing_types":[],"colours_like":[],"colours_avoid":[]},'
+        . '"remove":{"brands":[],"clothing_types":[],"colours_like":[],"colours_avoid":[]},'
+        . '"set":{"sizes":"","budget":"","notes":""},'
+        . '"hide_brands":["brand"],'
+        . '"style_summary":"","search_ideas":[]}. '
+        . 'Only change profile fields the note actually affects, and leave every other add, remove, set and hide_brands entry out. '
+        . 'add and remove take short single entries without commas. When removing, copy the entry exactly as it appears in the profile. '
+        . 'set replaces the whole field, so carry over everything in it that still applies. budget is in pounds, e.g. "250" or "0-300". notes holds fit, fabric and occasion preferences. '
+        . 'A casual "check this out" about a brand only goes in brands. Add a brand to the profile when they say they like, wear or want to keep following it. '
+        . 'hide_brands is only for brands they clearly want gone from their suggestions; also remove those from the profile. A caveat such as "expensive" is not a reason to hide. '
+        . 'When the profile changes, give style_summary as 2-3 sentences updating the current style summary, and up to 6 search_ideas that reflect the change. Otherwise leave both empty. '
         . 'brands lists only brands or shops they want to try, like or love, up to 6. Leave url empty unless you are confident. '
         . 'If they mention a street or area, include up to 3 real clothing shops or brands found there. '
         . 'Keep caveats such as a brand being expensive in the summary. '
@@ -53,6 +66,9 @@ function note_interpret(string $body): array
         . 'Include a brand tag for each brand they mention. Reuse existing tags where they fit. Use at most 8 tags.',
         json_for_prompt([
             'note' => $body,
+            'profile' => $profile,
+            'style_summary' => $style['summary'] ?? '',
+            'search_ideas' => $style['search_ideas'] ?? [],
             'watched_brands' => array_column(brands_all(), 'name'),
             'brands_to_explore' => array_column(style_get()['nearby_brands'] ?? [], 'brand'),
             'recent_suggestions' => $recent,
@@ -62,7 +78,45 @@ function note_interpret(string $body): array
 
     $tags = [];
     $brands = [];
+    $changes = ['add' => [], 'remove' => [], 'set' => [], 'hide' => [], 'style' => []];
     if ($json) {
+        $entries = fn($list, int $max = 10) => array_slice(array_values(array_filter(array_map(
+            fn($v) => is_string($v) ? mb_substr(trim(str_replace([',', ';', "\n"], ' ', $v)), 0, 80) : '',
+            is_array($list) ? $list : []
+        ), fn($v) => $v !== '')), 0, $max);
+        foreach (array_keys(PROFILE_LIST_FIELDS) as $field) {
+            foreach (['add', 'remove'] as $op) {
+                $list = $entries(is_array($json[$op] ?? null) ? ($json[$op][$field] ?? []) : []);
+                if ($list) {
+                    $changes[$op][$field] = $list;
+                }
+            }
+        }
+        foreach (['sizes' => 300, 'budget' => 40, 'notes' => 1000] as $field => $max) {
+            $value = is_array($json['set'] ?? null) ? ($json['set'][$field] ?? '') : '';
+            $value = is_scalar($value) ? mb_substr(trim((string) $value), 0, $max) : '';
+            if ($value !== '' && ($field !== 'budget' || preg_match('/\d/', $value))) {
+                $changes['set'][$field] = $value;
+            }
+        }
+        $changes['hide'] = array_values(array_unique(array_merge($entries($json['hide_brands'] ?? [], 6), $changes['remove']['brands'] ?? [])));
+        if ($changes['hide']) {
+            $changes['remove']['brands'] = $changes['hide'];
+        }
+        if ($changes['add'] || $changes['remove'] || $changes['set']) {
+            $summaryText = is_string($json['style_summary'] ?? null) ? mb_substr(trim($json['style_summary']), 0, 600) : '';
+            if ($summaryText !== '') {
+                $changes['style']['summary'] = $summaryText;
+            }
+            $ideas = array_slice(array_values(array_filter(array_map(
+                fn($v) => is_string($v) ? mb_substr(trim($v), 0, 120) : '',
+                is_array($json['search_ideas'] ?? null) ? $json['search_ideas'] : []
+            ))), 0, 6);
+            if ($ideas) {
+                $changes['style']['search_ideas'] = $ideas;
+            }
+        }
+
         foreach (array_slice(is_array($json['tags'] ?? null) ? $json['tags'] : [], 0, 8) as $entry) {
             if (!is_array($entry)) {
                 continue;
@@ -88,6 +142,27 @@ function note_interpret(string $body): array
             }
             $tags[$tag] ??= 1.0;
         }
+        // Brands added to the profile also go on the watch list.
+        foreach ($changes['add']['brands'] ?? [] as $name) {
+            $brands[mb_strtolower($name)] ??= ['brand' => $name, 'url' => ''];
+            $tags[tag_normalise('brand:' . $name)] ??= 1.2;
+        }
+        foreach ($changes['hide'] as $name) {
+            unset($brands[mb_strtolower($name)]);
+        }
+        $given = array_keys($tags);
+        foreach (['add' => 1.0, 'remove' => -1.0] as $op => $sign) {
+            foreach ($changes[$op] as $field => $list) {
+                $weight = $field === 'colours_avoid' ? -$sign : $sign;
+                foreach ($list as $item) {
+                    $key = profile_item_key($field, $item);
+                    $covered = array_filter($given, fn($t) => $t === $key || ($field !== 'brands' && str_contains($key, explode(':', $t, 2)[1] ?? "\0")));
+                    if ($key !== '' && !$covered) {
+                        $tags[$key] ??= $weight;
+                    }
+                }
+            }
+        }
         $summary = mb_substr(trim((string) ($json['summary'] ?? '')), 0, 240);
     } else {
         // Without Claude, pick up brands already known to the scout.
@@ -100,12 +175,12 @@ function note_interpret(string $body): array
         }
         $summary = $brands ? 'Noted your interest in ' . implode(', ', array_column($brands, 'brand')) . '.' : '';
     }
-    return ['summary' => $summary, 'tags' => $tags, 'brands' => array_values($brands)];
+    return ['summary' => $summary, 'tags' => $tags, 'brands' => array_values($brands), 'changes' => $changes];
 }
 
 function note_add(string $body): ?string
 {
-    $body = mb_substr(trim($body), 0, 500);
+    $body = mb_substr(trim($body), 0, 1000);
     if ($body === '') {
         return null;
     }
@@ -117,9 +192,7 @@ function note_add(string $body): ?string
     $added = [];
     foreach ($read['brands'] as $entry) {
         $name = $entry['brand'];
-        $stmt = db()->prepare('SELECT * FROM brands WHERE lower(name) = lower(?)');
-        $stmt->execute([$name]);
-        $existing = $stmt->fetch();
+        $existing = brand_find($name);
         if ($existing) {
             $name = (string) $existing['name'];
             if (!empty($existing['never_show'])) {
@@ -145,9 +218,108 @@ function note_add(string $body): ?string
         $summary = trim($summary . ' Added ' . implode(', ', $names) . ' to your watch list.');
     }
 
+    $changes = $read['changes'];
+    $hidden = [];
+    foreach ($changes['hide'] as $name) {
+        $existing = brand_find($name);
+        if ($existing && !empty($existing['never_show'])) {
+            continue;
+        }
+        $name = $existing ? (string) $existing['name'] : $name;
+        brand_never_show($name);
+        $hidden[] = $name;
+    }
+    if ($hidden) {
+        $summary = trim($summary . ' Hid ' . implode(', ', $hidden) . '.');
+    }
+
+    $profileEffects = note_apply_profile($changes, $read['tags']);
+    $effects = ['tags' => $read['tags'], 'brands' => $brands, 'added' => $added];
+    if ($hidden) {
+        $effects['hidden'] = $hidden;
+    }
+    if ($profileEffects) {
+        $effects['profile'] = $profileEffects;
+    }
+
     db()->prepare('INSERT INTO notes(body, interpretation, effects_json, created_at) VALUES(?, ?, ?, ?)')
-        ->execute([$body, $summary, json_for_prompt(['tags' => $read['tags'], 'brands' => $brands, 'added' => $added]), now_iso()]);
+        ->execute([$body, $summary, json_for_prompt($effects), now_iso()]);
     return $summary;
+}
+
+/** Apply a note's profile edits and return what is needed to undo them. */
+function note_apply_profile(array $changes, array $tags): array
+{
+    $profile = profile_get();
+    $undo = [];
+    foreach (array_keys(PROFILE_LIST_FIELDS) as $field) {
+        $before = split_list($profile[$field]);
+        $after = split_list(profile_list_edit($field, $profile[$field], $changes['add'][$field] ?? [], $changes['remove'][$field] ?? []));
+        $added = array_values(array_diff($after, $before));
+        $removed = array_values(array_diff($before, $after));
+        if ($added || $removed) {
+            $profile[$field] = implode(', ', $after);
+            $undo['lists'][$field] = ['added' => $added, 'removed' => $removed];
+        }
+    }
+    foreach ($changes['set'] as $field => $value) {
+        if ($value !== $profile[$field]) {
+            $undo['set'][$field] = ['before' => $profile[$field], 'after' => $value];
+            $profile[$field] = $value;
+        }
+    }
+    if (!$undo || (trim($profile['brands']) === '' && trim($profile['clothing_types']) === '')) {
+        return [];
+    }
+    profile_store($profile);
+
+    $style = style_get();
+    if ($style) {
+        $next = array_merge($style, $changes['style']);
+        foreach ($tags as $tag => $delta) {
+            $likes = array_values(array_diff($next['likes'] ?? [], [$tag]));
+            $dislikes = array_values(array_diff($next['dislikes'] ?? [], [$tag]));
+            if ($delta > 0) {
+                array_unshift($likes, $tag);
+            } else {
+                array_unshift($dislikes, $tag);
+            }
+            $next['likes'] = array_slice($likes, 0, 16);
+            $next['dislikes'] = array_slice($dislikes, 0, 16);
+        }
+        foreach (['summary', 'search_ideas', 'likes', 'dislikes'] as $key) {
+            if (($next[$key] ?? null) !== ($style[$key] ?? null)) {
+                $undo['style'][$key] = ['before' => $style[$key] ?? null, 'after' => $next[$key]];
+            }
+        }
+        setting_set('style_json', json_for_prompt($next));
+    }
+    return $undo;
+}
+
+function note_undo_profile(array $undo): void
+{
+    $profile = profile_get();
+    foreach ($undo['lists'] ?? [] as $field => $edit) {
+        $profile[$field] = profile_list_edit($field, $profile[$field], $edit['removed'], $edit['added']);
+    }
+    // Leave a field alone if a later update has changed it again.
+    foreach ($undo['set'] ?? [] as $field => $edit) {
+        if ($profile[$field] === $edit['after']) {
+            $profile[$field] = $edit['before'];
+        }
+    }
+    profile_store($profile);
+
+    $style = style_get();
+    foreach ($undo['style'] ?? [] as $key => $edit) {
+        if (($style[$key] ?? null) === $edit['after']) {
+            $style[$key] = $edit['before'];
+        }
+    }
+    if (!empty($undo['style'])) {
+        setting_set('style_json', json_for_prompt($style));
+    }
 }
 
 function note_brand_url(string $brand, string $guess, string $pasted): string
@@ -191,6 +363,12 @@ function note_delete(int $id): bool
     $effects = json_decode((string) $note['effects_json'], true) ?: [];
     foreach ($effects['tags'] ?? [] as $tag => $delta) {
         preference_bump((string) $tag, -preference_decayed((float) $delta, (string) $note['created_at']));
+    }
+    if (!empty($effects['profile'])) {
+        note_undo_profile($effects['profile']);
+    }
+    foreach ($effects['hidden'] ?? [] as $name) {
+        brand_allow((string) $name);
     }
     db()->prepare('DELETE FROM notes WHERE id = ?')->execute([$id]);
 

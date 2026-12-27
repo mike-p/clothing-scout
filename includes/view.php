@@ -19,6 +19,38 @@ function render_note_form(): void
     echo '<button class="secondary" type="submit">Add note</button></form>';
 }
 
+function render_profile_update_form(): void
+{
+    echo '<form method="post" class="stack profile-update" data-busy="Updating your profile…"><input type="hidden" name="csrf" value="' . h(csrf_token()) . '"><input type="hidden" name="action" value="add_note">';
+    echo '<label>Update your profile<textarea name="note" rows="3" maxlength="1000" required placeholder="e.g. I\'m now a 34 waist, raise my budget to £400 and add corduroy trousers"></textarea></label>';
+    echo '<button type="submit">Update profile</button></form>';
+}
+
+function render_brief_form(array $profile, string $button): void
+{
+    echo '<form method="post" class="stack" data-busy="Reading your brief…"><input type="hidden" name="csrf" value="' . h(csrf_token()) . '"><input type="hidden" name="action" value="save_setup">';
+    $fields = [
+        'brands' => ['Brands you own or like', 'One per line, or separated by commas'],
+        'clothing_types' => ['Types of clothes', 'Overshirts, merino knits, straight jeans…'],
+        'sizes' => ['Sizes', 'Tops M, waist 32, shoes 9'],
+        'colours_like' => ['Colours you like', 'Navy, ecru, olive'],
+        'colours_avoid' => ['Colours to treat carefully', 'Bright orange, neon'],
+        'budget' => ['Usual budget', 'e.g. 120'],
+        'notes' => ['Anything else', 'Fit notes, occasions, fabrics'],
+    ];
+    foreach ($fields as $name => [$label, $placeholder]) {
+        $tag = in_array($name, ['budget', 'sizes'], true) ? 'input' : 'textarea';
+        echo '<label>' . h($label);
+        if ($tag === 'input') {
+            echo '<input name="' . h($name) . '" value="' . h($profile[$name]) . '" placeholder="' . h($placeholder) . '">';
+        } else {
+            echo '<textarea name="' . h($name) . '" rows="3" placeholder="' . h($placeholder) . '">' . h($profile[$name]) . '</textarea>';
+        }
+        echo '</label>';
+    }
+    echo '<button type="submit">' . h($button) . '</button></form>';
+}
+
 function render_header(string $title, string $active = ''): void
 {
     $pages = [
@@ -26,8 +58,10 @@ function render_header(string $title, string $active = ''): void
         'liked' => 'Liked',
         'sales' => 'Sales',
         'profile' => 'Profile',
-        'setup' => 'Setup',
     ];
+    if ($active === 'setup') {
+        $pages = ['setup' => 'Setup'];
+    }
     echo '<!DOCTYPE html><html lang="en-GB"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">';
     echo '<meta name="robots" content="noindex,nofollow"><title>' . h($title) . ' · Clothing scout</title>';
     echo '<link rel="stylesheet" href="' . h(scout_asset('assets/app.css')) . '"></head><body>';
