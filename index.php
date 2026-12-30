@@ -4,6 +4,10 @@ declare(strict_types=1);
 
 require __DIR__ . '/includes/bootstrap.php';
 
+if (isset($_GET['api'])) {
+    api_handle((string) $_GET['api']);
+}
+
 auth_start();
 $page = (string) ($_GET['page'] ?? 'suggestions');
 
@@ -321,7 +325,16 @@ if ($page === 'feedback') {
     foreach ($prefs as $pref) {
         echo '<li>' . h(str_replace(':', ': ', $pref['tag'])) . ' · ' . h(number_format((float) $pref['score'], 1)) . '</li>';
     }
-    echo '</ul></details></section>';
+    echo '</ul></details>';
+    $failures = json_decode((string) setting_get('job_failures', '[]'), true) ?: [];
+    if ($failures) {
+        echo '<details><summary>Recent errors</summary><ul class="list">';
+        foreach ($failures as $failure) {
+            echo '<li>' . h(date('j M H:i', (int) strtotime((string) $failure['at'])) . ' · ' . $failure['job']) . ' <span class="reason">' . h($failure['detail']) . '</span></li>';
+        }
+        echo '</ul></details>';
+    }
+    echo '</section>';
     render_footer();
     exit;
 }
@@ -424,14 +437,6 @@ if ($page === 'profile') {
         echo '</ul></details></section>';
     }
 
-    $saved = liked_links_recent();
-    if ($saved) {
-        echo '<section class="panel"><h2>Saved links</h2><ul class="list">';
-        foreach ($saved as $link) {
-            echo '<li><a href="' . h(safe_link($link['url'])) . '" target="_blank" rel="noopener noreferrer">' . h($link['title'] ?: $link['url']) . '</a></li>';
-        }
-        echo '</ul></section>';
-    }
     render_footer();
     exit;
 }

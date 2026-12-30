@@ -53,7 +53,7 @@ function watch_recheck_saved(int $limit = 20, int $olderThan = 86400): int
 {
     // Refresh prices on shortlisted items that the latest shop check did not cover.
     $stmt = db()->prepare("SELECT p.* FROM products p
-        WHERE MAX(p.last_seen_at, COALESCE(p.check_tried_at, '')) < ? AND (p.url IN (SELECT url FROM liked_links) OR p.url IN (SELECT url FROM suggestions WHERE status = 'yes'))
+        WHERE MAX(p.last_seen_at, COALESCE(p.check_tried_at, '')) < ? AND p.url IN (SELECT url FROM suggestions WHERE status = 'yes')
         ORDER BY MAX(p.last_seen_at, COALESCE(p.check_tried_at, '')) ASC LIMIT " . $limit);
     $stmt->execute([gmdate('c', time() - $olderThan)]);
     $rows = $stmt->fetchAll();

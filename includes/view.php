@@ -22,7 +22,7 @@ function render_note_form(): void
 function render_profile_update_form(): void
 {
     echo '<form method="post" class="stack profile-update" data-busy="Updating your profile…"><input type="hidden" name="csrf" value="' . h(csrf_token()) . '"><input type="hidden" name="action" value="add_note">';
-    echo '<label>Update your profile<textarea name="note" rows="3" maxlength="1000" required placeholder="e.g. I\'m now a 34 waist, raise my budget to £400 and add corduroy trousers"></textarea></label>';
+    echo '<label>Update your profile<textarea name="note" rows="3" maxlength="1000" required placeholder="e.g. I\'m now a 34 waist, raise my jacket limit to £350 and add corduroy trousers"></textarea></label>';
     echo '<button type="submit">Update profile</button></form>';
 }
 
@@ -35,11 +35,11 @@ function render_brief_form(array $profile, string $button): void
         'sizes' => ['Sizes', 'Tops M, waist 32, shoes 9'],
         'colours_like' => ['Colours you like', 'Navy, ecru, olive'],
         'colours_avoid' => ['Colours to treat carefully', 'Bright orange, neon'],
-        'budget' => ['Usual budget', 'e.g. 120'],
+        'price_limits' => ['Price limits', price_limits_text()],
         'notes' => ['Anything else', 'Fit notes, occasions, fabrics'],
     ];
     foreach ($fields as $name => [$label, $placeholder]) {
-        $tag = in_array($name, ['budget', 'sizes'], true) ? 'input' : 'textarea';
+        $tag = in_array($name, ['price_limits', 'sizes'], true) ? 'input' : 'textarea';
         echo '<label>' . h($label);
         if ($tag === 'input') {
             echo '<input name="' . h($name) . '" value="' . h($profile[$name]) . '" placeholder="' . h($placeholder) . '">';

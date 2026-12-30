@@ -48,12 +48,12 @@ function note_interpret(string $body): array
         . '"tags":[{"tag":"kind:value","weight":1.0}],'
         . '"add":{"brands":[],"clothing_types":[],"colours_like":[],"colours_avoid":[]},'
         . '"remove":{"brands":[],"clothing_types":[],"colours_like":[],"colours_avoid":[]},'
-        . '"set":{"sizes":"","budget":"","notes":""},'
+        . '"set":{"sizes":"","price_limits":"","notes":""},'
         . '"hide_brands":["brand"],'
         . '"style_summary":"","search_ideas":[]}. '
         . 'Only change profile fields the note actually affects, and leave every other add, remove, set and hide_brands entry out. '
         . 'add and remove take short single entries without commas. When removing, copy the entry exactly as it appears in the profile. '
-        . 'set replaces the whole field, so carry over everything in it that still applies. budget is in pounds, e.g. "250" or "0-300". notes holds fit, fabric and occasion preferences. '
+        . 'set replaces the whole field, so carry over everything in it that still applies. price_limits holds the most they would pay, written as "Up to £200 for most clothes, up to £300 for jackets and coats". notes holds fit, fabric and occasion preferences. '
         . 'A casual "check this out" about a brand only goes in brands. Add a brand to the profile when they say they like, wear or want to keep following it. '
         . 'hide_brands is only for brands they clearly want gone from their suggestions; also remove those from the profile. A caveat such as "expensive" is not a reason to hide. '
         . 'When the profile changes, give style_summary as 2-3 sentences updating the current style summary, and up to 6 search_ideas that reflect the change. Otherwise leave both empty. '
@@ -92,10 +92,14 @@ function note_interpret(string $body): array
                 }
             }
         }
-        foreach (['sizes' => 300, 'budget' => 40, 'notes' => 1000] as $field => $max) {
+        foreach (['sizes' => 300, 'price_limits' => 120, 'notes' => 1000] as $field => $max) {
             $value = is_array($json['set'] ?? null) ? ($json['set'][$field] ?? '') : '';
             $value = is_scalar($value) ? mb_substr(trim((string) $value), 0, $max) : '';
-            if ($value !== '' && ($field !== 'budget' || preg_match('/\d/', $value))) {
+            if ($field === 'price_limits') {
+                $limits = price_limits_parse($value, price_limits());
+                $value = $limits ? price_limits_text($limits) : '';
+            }
+            if ($value !== '') {
                 $changes['set'][$field] = $value;
             }
         }
@@ -305,7 +309,7 @@ function note_undo_profile(array $undo): void
     }
     // Leave a field alone if a later update has changed it again.
     foreach ($undo['set'] ?? [] as $field => $edit) {
-        if ($profile[$field] === $edit['after']) {
+        if (($profile[$field] ?? null) === $edit['after']) {
             $profile[$field] = $edit['before'];
         }
     }

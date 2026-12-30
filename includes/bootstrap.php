@@ -12,14 +12,19 @@ function scout_config(): array
     }
 
     $file = SCOUT_ROOT . '/config.php';
-    if (!is_file($file)) {
+    if (PHP_SAPI === 'cli' && defined('SCOUT_TEST_CONFIG')) {
+        $config = SCOUT_TEST_CONFIG;
+    } elseif (!is_file($file)) {
         http_response_code(500);
         echo 'Missing config.php. Copy config.example.php and add your login hash and Claude key.';
         exit;
+    } else {
+        $config = require $file;
     }
-
-    $config = require $file;
     $config['db_path'] = $config['db_path'] ?? (SCOUT_ROOT . '/data/scout.sqlite');
+    if (!(PHP_SAPI === 'cli' && defined('SCOUT_TEST_CONFIG')) && getenv('SCOUT_DB_PATH')) {
+        $config['db_path'] = getenv('SCOUT_DB_PATH');
+    }
     $config['anthropic_model'] = $config['anthropic_model'] ?? 'claude-sonnet-5-6';
     $config['anthropic_version'] = $config['anthropic_version'] ?? '2023-06-01';
     $config['user_agent'] = $config['user_agent'] ?? 'ClothingScout/1.0';
@@ -81,11 +86,11 @@ require_once __DIR__ . '/sizes.php';
 require_once __DIR__ . '/history.php';
 require_once __DIR__ . '/prices.php';
 require_once __DIR__ . '/discover.php';
-require_once __DIR__ . '/lookup.php';
 require_once __DIR__ . '/suggestions.php';
 require_once __DIR__ . '/jobs.php';
 require_once __DIR__ . '/alerts.php';
 require_once __DIR__ . '/feedback.php';
+require_once __DIR__ . '/api.php';
 require_once __DIR__ . '/watch.php';
 require_once __DIR__ . '/view.php';
 

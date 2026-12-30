@@ -87,7 +87,7 @@ function suggestion_unlike(int $id): void
 function suggestions_recently_seen_urls(): array
 {
     $cutoff = gmdate('c', time() - 30 * 86400);
-    $stmt = db()->prepare("SELECT url FROM suggestions WHERE created_at >= ? OR status IN ('pending', 'yes') UNION SELECT url FROM liked_links");
+    $stmt = db()->prepare("SELECT url FROM suggestions WHERE created_at >= ? OR status IN ('pending', 'yes')");
     $stmt->execute([$cutoff]);
     $urls = [];
     foreach ($stmt->fetchAll(PDO::FETCH_COLUMN) as $url) {

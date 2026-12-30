@@ -127,23 +127,16 @@ function product_tags(array $product): array
     if (!empty($product['brand'])) {
         $tags[] = tag_normalise('brand:' . $product['brand']);
     }
-    if (!empty($product['retailer'])) {
+    if (!empty($product['retailer']) && catalog_same_brand((string) ($product['brand'] ?? ''), (string) $product['retailer'])) {
         $retailer = tag_normalise('brand:' . $product['retailer']);
         if ($retailer !== '' && isset(preference_map()[$retailer])) {
             $tags[] = $retailer;
         }
     }
-    $typeText = mb_strtolower(($product['title'] ?? '') . ' ' . ($product['product_type'] ?? ''));
-    if (!empty($product['product_type'])) {
-        // Some shops file items under the wrong category, so trust a garment named in the title.
-        $garment = '/\b(t-?shirts?|tees?|overshirts?|shirts?|cardigans?|jumpers?|sweaters?|sweatshirts?|hoodies?|jackets?|coats?|trousers?|jeans?|shorts)\b/';
-        $title = mb_strtolower((string) ($product['title'] ?? ''));
-        $type = mb_strtolower((string) $product['product_type']);
-        if (preg_match($garment, $title, $named) && preg_match($garment, $type, $filed) && rtrim($named[1], 's') !== rtrim($filed[1], 's')) {
-            $typeText = $title;
-        } else {
-            $tags[] = tag_normalise('type:' . $product['product_type']);
-        }
+    $garment = catalog_garment_type((string) ($product['title'] ?? ''), (string) ($product['product_type'] ?? ''));
+    $typeText = mb_strtolower(($product['title'] ?? '') . ' ' . $garment);
+    if ($garment !== '') {
+        $tags[] = tag_normalise('type:' . $garment);
     }
     if (!empty($product['colour'])) {
         $colour = catalog_guess_colour((string) $product['colour']) ?: (string) $product['colour'];
@@ -187,11 +180,76 @@ function product_tags(array $product): array
     return array_values(array_unique(array_filter($tags)));
 }
 
+/** True when the maker and the shop are the same name, allowing for a missing maker. */
+function catalog_same_brand(string $brand, string $retailer): bool
+{
+    $brand = suggestions_brand_key($brand);
+    $retailer = suggestions_brand_key($retailer);
+    return $brand === '' || $retailer === '' || $brand === $retailer || str_contains($brand, $retailer) || str_contains($retailer, $brand);
+}
+
+/**
+ * A clothing type taken from the title or the shop category.
+ * Collection labels such as "Outerwear-Winter Archive 26" become the garment they name.
+ */
+function catalog_garment_type(string $title, string $productType): string
+{
+    $known = 'overshirts?|t-?shirts?|tees?|shirts?|cardigans?|jumpers?|sweaters?|sweatshirts?|hoodies?|jackets?|coats?|overcoats?|trousers?|jeans?|chinos?|shorts|polos?|gilets?|fleeces?|knitwear|outerwear|footwear|boots?|trainers?|sneakers?|loafers?';
+    foreach ([$title, $productType] as $text) {
+        if (preg_match('/\b(' . $known . ')\b/i', $text, $match)) {
+            $word = mb_strtolower($match[1]);
+            if ($word !== 'shorts' && str_ends_with($word, 's') && !str_ends_with($word, 'ss')) {
+                $word = substr($word, 0, -1);
+            }
+            return ['tee' => 't-shirt', 'tshirt' => 't-shirt'][$word] ?? $word;
+        }
+    }
+    $type = trim($productType);
+    if ($type === '' || preg_match('/archive|collection|spring|summer|autumn|winter|aw\d|ss\d|\d{2}|-|®|porter/i', $type)) {
+        return '';
+    }
+    return mb_strlen($type) <= 24 ? $type : '';
+}
+
+/** Garments the profile asks to see less of for now. */
+function preference_pauses(): array
+{
+    $notes = mb_strtolower((string) profile_get()['notes']);
+    $paused = [];
+    if (preg_match('/fewer jackets|jackets? for now|another jacket/', $notes)) {
+        $paused[] = 'jacket';
+    }
+    if (preg_match('/fewer shirts|shirts? for now|another shirt/', $notes)) {
+        $paused[] = 'shirt';
+    }
+    return $paused;
+}
+
+function preference_paused(array $product, string $tag): bool
+{
+    if (!str_starts_with($tag, 'type:') || preference_effective($tag) <= 0) {
+        return false;
+    }
+    $type = substr($tag, 5);
+    $text = mb_strtolower(($product['title'] ?? '') . ' ' . ($product['product_type'] ?? ''));
+    foreach (preference_pauses() as $pause) {
+        if ($pause === 'jacket' && preg_match('/\b(jackets?|coats?|outerwear|fleece)\b/', $type . ' ' . $text) && !preg_match('/\bovershirts?\b/', $text)) {
+            return true;
+        }
+        if ($pause === 'shirt' && preg_match('/\b(shirts?|shirting)\b/', $type . ' ' . $text) && !preg_match('/\b(overshirts?|t-?shirts?|tees?)\b/', $text)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 function product_score(array $product): float
 {
     $score = history_score($product) + price_score($product);
     foreach (product_tags($product) as $tag) {
-        $score += preference_effective($tag);
+        if (!preference_paused($product, $tag)) {
+            $score += preference_effective($tag);
+        }
     }
     if (!empty($product['on_sale'])) {
         $score += 0.8;
@@ -245,20 +303,25 @@ function feedback_interpret(array $product, string $reason): ?array
     if (!claude_available()) {
         return null;
     }
+    $photo = claude_image_from_url((string) ($product['image_url'] ?? ''));
+    $prompt = json_for_prompt([
+        'item' => product_for_prompt($product),
+        'reason' => $reason,
+        'photo' => $photo ? 'attached' : 'not available',
+        'existing_tags' => array_slice(array_keys(preference_map()), 0, 80),
+    ]);
     $json = claude_json(
         'You interpret why a shopper rejected a clothing item. Identify only the traits the reason actually complains about. '
         . 'Do not penalise the brand unless the reason is about the brand. '
+        . 'When a photo is attached, look at it as well as the description: the cut, length, colour, pattern and overall look are often clearer in the picture. '
+        . 'Use the photo to understand the reason, and do not invent a complaint the shopper did not make. '
         . 'Return {"summary":"one short sentence describing the preference learned","tags":[{"tag":"kind:value","weight":1.0}]}. '
         . 'kind must be one of: ' . implode(', ', PREF_TAG_KINDS) . '. value should be a short lowercase word or phrase likely to appear in product names or descriptions. '
         . 'weight is between 0.3 and 2.0. Use 1 to 4 tags. '
         . 'Avoid vague words such as short, long or light; use a specific trait such as fit:cropped instead. '
         . 'If the complaint is only about colour, return only colour tags. For an unusual colour name, include that name and the closest common colour. '
         . 'If you cannot tell which trait was meant, return an empty tags list.',
-        json_for_prompt([
-            'item' => product_for_prompt($product),
-            'reason' => $reason,
-            'existing_tags' => array_slice(array_keys(preference_map()), 0, 80),
-        ])
+        $photo ? [$photo, ['type' => 'text', 'text' => $prompt]] : $prompt
     );
     if (!$json || !is_array($json['tags'] ?? null)) {
         return null;

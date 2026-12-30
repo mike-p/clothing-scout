@@ -10,7 +10,7 @@ function profile_defaults(): array
         'sizes' => '',
         'colours_like' => '',
         'colours_avoid' => '',
-        'budget' => '',
+        'price_limits' => price_limits_text(),
         'notes' => '',
     ];
 }
@@ -23,7 +23,7 @@ function profile_labels(): array
         'sizes' => 'Sizes',
         'colours_like' => 'Colours you like',
         'colours_avoid' => 'Colours to avoid',
-        'budget' => 'Budget',
+        'price_limits' => 'Price limits',
         'notes' => 'Other notes',
     ];
 }
@@ -32,7 +32,10 @@ const PROFILE_LIST_FIELDS = ['brands' => 'brand', 'clothing_types' => 'type', 'c
 
 function profile_store(array $profile): void
 {
-    setting_set('profile_json', json_encode(array_merge(profile_defaults(), $profile), JSON_UNESCAPED_UNICODE));
+    $profile = array_intersect_key(array_merge(profile_defaults(), $profile), profile_defaults());
+    $profile['price_limits'] = price_limits_text(price_limits_parse((string) $profile['price_limits']) ?? PRICE_LIMITS);
+    setting_set('profile_json', json_encode($profile, JSON_UNESCAPED_UNICODE));
+    price_limits(true);
 }
 
 function profile_item_key(string $field, string $item): string
@@ -63,7 +66,7 @@ function profile_get(): array
         return profile_defaults();
     }
     $decoded = json_decode($raw, true);
-    return is_array($decoded) ? array_merge(profile_defaults(), $decoded) : profile_defaults();
+    return is_array($decoded) ? array_intersect_key(array_merge(profile_defaults(), $decoded), profile_defaults()) : profile_defaults();
 }
 
 function profile_is_ready(): bool
@@ -79,7 +82,8 @@ function profile_save(array $input): void
     foreach ($profile as $key => $_) {
         $profile[$key] = trim((string) ($input[$key] ?? ''));
     }
-    setting_set('profile_json', json_encode($profile, JSON_UNESCAPED_UNICODE));
+    profile_store($profile);
+    $profile = profile_get();
     style_interpret($profile);
     brands_sync_from_brief($profile['brands']);
     preferences_seed_from_profile($profile, $previous);
@@ -204,7 +208,6 @@ function style_context(): array
         'recent_feedback' => feedback_history(40),
         'notes' => notes_for_prompt(),
         'purchase_history' => wardrobe_for_prompt(),
-        'liked_links' => array_map(fn($l) => array_filter(['title' => $l['title'], 'brand' => $l['brand'], 'note' => $l['note']]), liked_links_recent(10)),
         'never_show_brands' => $blocked,
         'today' => gmdate('Y-m-d'),
     ];
@@ -216,7 +219,7 @@ function style_rules(): string
         . price_rule()
         . 'In recent_feedback, "wants to buy" is the strongest approval and "good pick, not buying" is also positive. '
         . 'Treat feedback as guidance that fades with age: recent reasons matter most, and older rejections can be revisited. '
-        . 'Act on their notes, especially recent ones. '
+        . 'Act on their notes, especially recent ones. A note that they do not need a garment for now is a temporary pause: still learn from their picks, but show fewer of that garment until they lift the pause. '
         . 'Use purchase_history as background on what they actually buy and wear; avoid suggesting items they already own. '
         . 'Never include brands listed in never_show_brands. Prefer items currently on sale when they fit. '
         . 'Write reasons in plain British English, one or two sentences, addressed to the shopper.';

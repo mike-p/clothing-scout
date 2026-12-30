@@ -9,17 +9,17 @@ A private personal shopper for clothes. It learns your style, looks across shops
 - **Learns from your answers.** Every item has three options:
   - **Save to buy** adds it to your Shortlist and is the strongest sign you like it.
   - **Good pick** says the scout was on track, even though you won't buy it.
-  - **Not for me** turns it down, with an optional reason.
+  - **Not for me** turns it down, with an optional reason. When you give a reason, Claude looks at the product photo as well as the description.
 - **Shows what it learned.** The Feedback page lists every response and the scores it changed. You can correct or undo any of them.
 - **Suggests tweaks.** After every few responses, Claude reviews your feedback for mistakes and patterns. A badge on the Feedback tab shows when there are tweaks to apply or dismiss.
 - **Forgives old opinions.** Preferences fade over time, so a brand you turned down can come back months later. You can still hide a brand for good on the Profile page.
 - **Watches your Shortlist.** Saved items are checked for further price drops. A badge on the Shortlist tab shows when something has got cheaper since you saved it.
 - **Emails you about price drops.** Add your address on the Shortlist page. You only get an email when something has come down.
 - **Checks your size.** Where a shop publishes stock by size, items sold out in your size are left out. If the size can't be confirmed, the item still appears.
-- **Keeps to sensible prices.** Nothing over £200, or £300 for jackets and coats, and dearer items rank lower. Change the limits at the top of `includes/prices.php`.
+- **Keeps to sensible prices.** By default nothing over £200, or £300 for jackets and coats, and dearer items rank lower. Change the limits on the Profile page.
 - **Uses your order history.** Brands, garments and colours you've kept score a little higher, and ones you often return score lower.
 - **Shows sales.** The Sales page lists reduced items that fit your style, with the same three options.
-- **Takes plain-English updates.** Type changes on the Profile page, such as a new size, a different budget or a shop to try. Each update can be undone.
+- **Takes plain-English updates.** Type changes on the Profile page, such as a new size, a different price limit or a shop to try. Each update can be undone.
 
 Every item links to the shop's own page, where you buy it.
 
@@ -33,13 +33,23 @@ Every item links to the shop's own page, where you buy it.
 ## Running it locally
 
 ```bash
+docker compose up --build
+```
+
+Open [http://localhost:8080](http://localhost:8080). The login password is in `data/.local-login`. Your local `config.php` and `data/scout.sqlite` are used, so Docker and a plain PHP server share the same local data.
+
+Without Docker:
+
+```bash
 php scripts/init-config.php
 php -S localhost:8080 router.php
 ```
 
-Open [http://localhost:8080](http://localhost:8080). The generated password is in `data/.local-login`.
-
 Add your Claude key to `config.php` as `anthropic_api_key`.
+
+Run `php scripts/check.php` to check the core rules. It uses a throwaway database and doesn't call Claude. Deploying runs these checks first.
+
+If a background search or a Claude request fails, the reason is listed under **Recent errors** at the bottom of the Feedback page.
 
 ## Claude usage limit
 
@@ -52,6 +62,8 @@ Claude disconnects itself after 40 requests in an hour, or 120 requests, 45 web 
 ## Hosting on IONOS
 
 The live app is at [https://mike-p.co.uk/clothing-scout/](https://mike-p.co.uk/clothing-scout/).
+
+The iPhone app uses the same site. It signs in with your scout password, keeps the last copy of Suggestions, Sales, Shortlist and Profile, and sends saved answers when the phone is back online. Open `ios/ClothingScout.xcodeproj` in Xcode to install it. Xcode is required.
 
 1. Copy `.deploy.env.example` to `.deploy.env` and fill in the SFTP login.
 2. Upload with `python3 scripts/deploy-sftp.py`.

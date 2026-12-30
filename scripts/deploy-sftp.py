@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import os
 import stat
+import subprocess
 import sys
 from pathlib import Path
 
@@ -70,6 +71,10 @@ def main() -> int:
     missing = [key for key in ("SFTP_HOST", "SFTP_USER", "SFTP_PASSWORD") if not env.get(key)]
     if missing:
         print("Missing SFTP settings:", ", ".join(missing), file=sys.stderr)
+        return 1
+
+    if subprocess.run(["php", str(ROOT / "scripts" / "check.php")]).returncode != 0:
+        print("Checks failed, so nothing was deployed.", file=sys.stderr)
         return 1
 
     transport = paramiko.Transport((env["SFTP_HOST"], int(env.get("SFTP_PORT", "22"))))

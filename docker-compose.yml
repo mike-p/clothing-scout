@@ -1,0 +1,11 @@
+services:
+  scout:
+    build: .
+    ports:
+      - "8080:8080"
+    volumes:
+      - .:/app
+      - ./config.php:/app/config.php:ro
+      - ./data:/app/data
+    environment:
+      SCOUT_DB_PATH: /app/data/scout.sqlite

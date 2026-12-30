@@ -377,95 +377,6 @@ function catalog_title_from_handle(string $handle): string
     return ucwords(trim($title));
 }
 
-function catalog_find_listed_product(string $url): ?array
-{
-    $origin = origin_of($url);
-    $key = listing_product_key($url);
-    if ($origin === '' || $key === '') {
-        return null;
-    }
-    $stmt = db()->prepare('SELECT name FROM shops WHERE url = ? OR url LIKE ?');
-    $stmt->execute([$origin, $origin . '/%']);
-    $name = (string) ($stmt->fetchColumn() ?: '');
-    $response = http_get($origin . '/', 12);
-    if (!$response['ok']) {
-        return null;
-    }
-    $name = $name ?: catalog_meta($response['body'], 'og:site_name');
-    foreach (catalog_products_from_listing(['url' => $origin, 'name' => $name], $response['url'], $response['body']) as $product) {
-        if (listing_product_key($product['url']) === $key) {
-            $product['url'] = $url;
-            return $product;
-        }
-    }
-    return null;
-}
-
-function catalog_read_product_url(string $url): array
-{
-    $origin = origin_of($url);
-    $path = parse_url($url, PHP_URL_PATH) ?: '';
-
-    if ($origin && preg_match('#/products/([^/?]+)#', $path, $match)) {
-        $jsonResponse = http_get($origin . '/products/' . $match[1] . '.json', 10);
-        $json = $jsonResponse['ok'] ? json_decode($jsonResponse['body'], true) : null;
-        if (is_array($json) && !empty($json['product']) && is_array($json['product'])) {
-            $parsed = catalog_from_shopify_product(['url' => $origin, 'name' => ''], $json['product']);
-            if ($parsed) {
-                $parsed['url'] = $url;
-                $parsed['structured'] = true;
-                return ['ok' => true, 'product' => $parsed, 'source' => 'shopify-product', 'html' => ''];
-            }
-        }
-        $blocked = $jsonResponse['status'] === 429;
-    } else {
-        $blocked = false;
-    }
-
-    $response = $blocked ? ['ok' => false, 'status' => 429, 'url' => $url, 'body' => ''] : http_get($url, 12);
-    if ($response['ok']) {
-        $product = catalog_parse_product_html($response['url'], $response['body']);
-        $product['url'] = $response['url'];
-        if ($product['title'] !== '') {
-            return ['ok' => true, 'product' => $product, 'source' => 'html', 'html' => $response['body']];
-        }
-    }
-
-    $known = product_by_url($url);
-    if ($known && $known['price'] !== null) {
-        return ['ok' => true, 'product' => $known, 'source' => 'stored', 'html' => ''];
-    }
-
-    $listed = catalog_find_listed_product($url);
-    if ($listed) {
-        return ['ok' => true, 'product' => $listed, 'source' => 'listing', 'html' => ''];
-    }
-
-    $handle = catalog_handle_from_url($url);
-    if ($handle !== '') {
-        return [
-            'ok' => true,
-            'product' => [
-                'url' => $url,
-                'title' => catalog_title_from_handle($handle),
-                'brand' => '',
-                'product_type' => '',
-                'colour' => catalog_guess_colour($handle),
-                'image_url' => '',
-                'price' => null,
-                'compare_at_price' => null,
-                'currency' => scout_config()['currency'],
-                'available' => null,
-                'on_sale' => false,
-            ],
-            'source' => 'url-handle',
-            'html' => '',
-        ];
-    }
-
-    return ['ok' => false, 'product' => null, 'error' => 'Could not read that page (' . ($response['status'] ?? 0) . ').', 'html' => ''];
-}
-
 function catalog_sale_link(string $html): string
 {
     preg_match_all('#href=["\']([^"\'?\#]*(?:/|-)(?:sale|outlet)(?=/|-|["\']|\.html)[^"\'?\#]*)["\']#i', $html, $m);
@@ -616,33 +527,6 @@ function catalog_fetch_html_shop(array $shop, int $limit = 30): array
         return ['ok' => false, 'products' => [], 'status' => $response['status']];
     }
     return ['ok' => true, 'products' => array_slice(array_values($products), 0, $limit), 'status' => $response['status']];
-}
-
-function catalog_search_products(string $query, int $limit = 24): array
-{
-    $terms = array_values(array_unique(array_filter(preg_split('/[^\p{L}\p{N}]+/u', mb_strtolower($query)) ?: [], fn($t) => mb_strlen($t) > 2)));
-    $rows = db()->query('SELECT * FROM products WHERE price IS NOT NULL AND (available IS NULL OR available = 1) ORDER BY last_seen_at DESC LIMIT 600')->fetchAll();
-    $scored = [];
-    foreach ($rows as $row) {
-        if (!empty($row['brand']) && brand_is_blocked((string) $row['brand'])) {
-            continue;
-        }
-        $hay = mb_strtolower(($row['title'] ?? '') . ' ' . ($row['brand'] ?? '') . ' ' . ($row['product_type'] ?? '') . ' ' . ($row['colour'] ?? '') . ' ' . ($row['description'] ?? ''));
-        $hits = 0;
-        foreach ($terms as $term) {
-            if (str_contains($hay, rtrim($term, 's'))) {
-                $hits++;
-            }
-        }
-        if ($hits === 0 && $terms) {
-            continue;
-        }
-        $row['match_hits'] = $hits;
-        $row['score'] = product_score($row) * 0.5 + $hits * 1.5;
-        $scored[] = $row;
-    }
-    usort($scored, fn($a, $b) => $b['score'] <=> $a['score']);
-    return array_slice($scored, 0, $limit);
 }
 
 /** Split a product title into the style name and its colourway, where the title shows one. */

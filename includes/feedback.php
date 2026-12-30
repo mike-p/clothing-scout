@@ -229,6 +229,7 @@ function tweak_job(): array
     $job = json_decode((string) setting_get('tweak_job', '{}'), true);
     $job = is_array($job) ? $job : [];
     if (in_array($job['state'] ?? '', ['queued', 'running'], true) && time() - (int) ($job['started'] ?? 0) > TWEAK_JOB_TIMEOUT) {
+        job_log_failure('feedback review', 'Timed out while ' . $job['state'] . '.');
         $job['state'] = 'failed';
         setting_set('tweak_job', json_encode($job));
     }
@@ -287,12 +288,22 @@ function tweaks_review_run(string $id): void
     $job['state'] = 'running';
     setting_set('tweak_job', json_encode($job));
     $pdo->exec('COMMIT');
+    register_shutdown_function(function () use ($id) {
+        $current = tweak_job();
+        if (($current['id'] ?? '') === $id && ($current['state'] ?? '') === 'running') {
+            job_log_failure('feedback review', job_fatal_detail());
+            setting_set('tweak_job', json_encode(['state' => 'failed'] + $current));
+        }
+    });
     try {
         $added = tweaks_review();
         $job['state'] = $added === null ? 'failed' : 'done';
         $job['added'] = (int) $added;
+        if ($added === null) {
+            job_log_failure('feedback review', (string) setting_get('last_claude_error', '') ?: 'Claude did not return a usable answer.');
+        }
     } catch (Throwable $e) {
-        error_log('Feedback review failed: ' . $e->getMessage());
+        job_log_failure('feedback review', job_error_detail($e));
         $job['state'] = 'failed';
     }
     setting_set('tweak_job', json_encode($job));

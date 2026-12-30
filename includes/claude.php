@@ -118,7 +118,9 @@ function claude_request(string $system, string|array $user, array $options = [])
         $json = json_decode($response['body'], true);
         if (!$response['ok'] || !is_array($json) || !is_array($json['content'] ?? null)) {
             $detail = is_array($json) ? (string) ($json['error']['message'] ?? '') : (string) $response['error'];
-            setting_set('last_claude_error', trim('Claude request failed (' . $response['status'] . '). ' . mb_substr($detail, 0, 200)));
+            $message = trim('Claude request failed (' . $response['status'] . '). ' . mb_substr($detail, 0, 200));
+            setting_set('last_claude_error', $message);
+            job_log_failure('claude', $message);
             return null;
         }
 
@@ -192,6 +194,35 @@ function claude_extract_json(string $text): ?array
         }
     }
     return null;
+}
+
+/** Download a product photo for Claude, or null when it cannot be read. */
+function claude_image_from_url(string $url): ?array
+{
+    $url = safe_link($url);
+    if ($url === '' || !is_public_url($url)) {
+        return null;
+    }
+    $page = http_get($url, 12);
+    $type = claude_image_type($page['body']);
+    if (!$page['ok'] || $type === '' || strlen($page['body']) > 4_500_000) {
+        return null;
+    }
+    return [
+        'type' => 'image',
+        'source' => ['type' => 'base64', 'media_type' => $type, 'data' => base64_encode($page['body'])],
+    ];
+}
+
+function claude_image_type(string $bytes): string
+{
+    return match (true) {
+        str_starts_with($bytes, "\xFF\xD8\xFF") => 'image/jpeg',
+        str_starts_with($bytes, "\x89PNG\r\n\x1A\n") => 'image/png',
+        str_starts_with($bytes, 'GIF87a') || str_starts_with($bytes, 'GIF89a') => 'image/gif',
+        str_starts_with($bytes, 'RIFF') && substr($bytes, 8, 4) === 'WEBP' => 'image/webp',
+        default => '',
+    };
 }
 
 function claude_json(string $system, string|array $user, int $maxTokens = 4000): ?array

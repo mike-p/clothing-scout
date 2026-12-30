@@ -157,11 +157,6 @@ function shop_upsert(string $name, string $url, ?int $brandId = null): int
     return (int) db()->lastInsertId();
 }
 
-function shops_all(): array
-{
-    return db()->query('SELECT * FROM shops ORDER BY name COLLATE NOCASE')->fetchAll();
-}
-
 function shop_detect_platform(array $shop): string
 {
     if (!empty($shop['platform'])) {

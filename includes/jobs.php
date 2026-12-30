@@ -4,11 +4,35 @@ declare(strict_types=1);
 
 const SUGGESTION_JOB_TIMEOUT = 300;
 
+/** Keep the last few background failures, since the worker has nowhere else to report them. */
+function job_log_failure(string $job, string $detail): void
+{
+    try {
+        $log = json_decode((string) setting_get('job_failures', '[]'), true) ?: [];
+        array_unshift($log, ['at' => now_iso(), 'job' => $job, 'detail' => mb_substr($detail, 0, 600)]);
+        setting_set('job_failures', json_for_prompt(array_slice($log, 0, 10)));
+    } catch (Throwable $e) {
+        error_log($job . ' failed: ' . $detail);
+    }
+}
+
+function job_error_detail(Throwable $e): string
+{
+    return get_class($e) . ': ' . $e->getMessage() . ' in ' . basename($e->getFile()) . ':' . $e->getLine();
+}
+
+function job_fatal_detail(): string
+{
+    $error = error_get_last();
+    return $error ? $error['message'] . ' in ' . basename($error['file']) . ':' . $error['line'] : 'Stopped without an error message.';
+}
+
 function suggestion_job(): array
 {
     $job = json_decode((string) setting_get('suggestion_job', '{}'), true);
     $job = is_array($job) ? $job : [];
     if (in_array($job['state'] ?? '', ['queued', 'running'], true) && time() - (int) ($job['started'] ?? 0) > SUGGESTION_JOB_TIMEOUT) {
+        job_log_failure('suggestions', 'Timed out while ' . $job['state'] . '.');
         $job['state'] = 'failed';
         $job['message'] = 'The last search took too long and stopped. Try again.';
         suggestion_job_save($job);
@@ -77,6 +101,7 @@ function suggestion_job_run(string $id): void
     register_shutdown_function(function () use ($id) {
         $current = suggestion_job();
         if (($current['id'] ?? '') === $id && ($current['state'] ?? '') === 'running') {
+            job_log_failure('suggestions', job_fatal_detail());
             suggestion_job_save(['state' => 'failed', 'message' => 'The search stopped unexpectedly. Try again.'] + $current);
         }
     });
@@ -88,7 +113,7 @@ function suggestion_job_run(string $id): void
             'message' => $count ? 'Fresh suggestions are ready.' : 'No new suggestions found. Try adding a brand on your Profile.',
         ];
     } catch (Throwable $e) {
-        error_log('Suggestion search failed: ' . $e->getMessage());
+        job_log_failure('suggestions', job_error_detail($e));
         $result = ['state' => 'failed', 'message' => 'The search stopped unexpectedly. Try again.'];
     }
     suggestion_job_save($result + ['finished' => time()] + $job);
