@@ -5,7 +5,11 @@ declare(strict_types=1);
 function suggestions_pending(): array
 {
     $rows = db()->query("SELECT * FROM suggestions WHERE status = 'pending' ORDER BY id DESC")->fetchAll();
-    return array_slice(array_values(array_filter($rows, 'price_fits')), 0, 18);
+    $rows = array_values(array_filter($rows, function (array $row): bool {
+        $product = product_by_url((string) $row['url']);
+        return price_fits($row) && catalog_fits_department($product ? $product + $row : $row);
+    }));
+    return array_slice($rows, 0, 18);
 }
 
 function suggestions_liked(): array
@@ -380,7 +384,15 @@ function suggestions_from_claude(array $pool, int $limit, bool $wide): ?array
             $picked[] = $row;
         }
     }
-    $picked = array_merge($picked, array_slice($spare, 0, max(0, $limit - count($picked))));
+    // A second item from the same brand is only used when no other brand is left.
+    if (count($picked) < $limit) {
+        foreach ($spare as $row) {
+            if (count($picked) >= $limit) {
+                break;
+            }
+            $picked[] = $row;
+        }
+    }
     return $picked ?: null;
 }
 
@@ -407,11 +419,16 @@ function suggestions_generate(int $limit = 6, bool $wide = true): int
     if ($wide && claude_available()) {
         discover_nearby_brands();
     }
-    $pool = suggestions_candidate_pool();
+    $pool = catalog_review_pool(suggestions_candidate_pool());
 
     $picked = claude_available() ? suggestions_from_claude($pool, $limit, $wide) : null;
     $picked ??= suggestions_pick_with_exploration($pool, $limit);
     $picked = sizes_check_picks($picked, $pool, $limit);
+    $picked = array_values(array_filter($picked, function (array $row): bool {
+        $product = product_by_url((string) $row['url']) ?? $row;
+        $product = catalog_confirm_hat($product + $row);
+        return catalog_fits_department($product);
+    }));
 
     $insert = db()->prepare('INSERT INTO suggestions(product_id, url, title, brand, image_url, price, compare_at_price, on_sale, reason, explore, status, created_at, retailer, currency) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)');
     foreach (array_reverse($picked) as $row) {

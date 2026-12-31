@@ -187,6 +187,10 @@ function render_product_card(array $item, string $extra = ''): void
     if (!empty($item['reason'])) {
         echo '<p class="reason">' . h($item['reason']) . '</p>';
     }
+    $stock = product_stock_note($item);
+    if ($stock !== '') {
+        echo '<p class="price-drop">' . h($stock) . '</p>';
+    }
     if ($url !== '') {
         echo '<a class="shop-link" href="' . $url . '" target="_blank" rel="noopener noreferrer">View in shop</a>';
     }

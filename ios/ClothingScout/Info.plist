@@ -4,7 +4,15 @@
 <dict>
 	<key>CFBundleDisplayName</key>
 	<string>Clothing Scout</string>
+	<key>NSFaceIDUsageDescription</key>
+	<string>Clothing Scout uses Face ID to unlock your saved sign-in.</string>
 	<key>UILaunchScreen</key>
 	<dict/>
+	<key>UIAppFonts</key>
+	<array>
+		<string>Gelasio.ttf</string>
+		<string>PTSans-Regular.ttf</string>
+		<string>PTSans-Bold.ttf</string>
+	</array>
 </dict>
 </plist>

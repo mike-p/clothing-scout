@@ -19,6 +19,7 @@ function api_handle(string $route): void
     match ($route) {
         'bootstrap' => api_json(api_bootstrap()),
         'status' => api_json(suggestions_status() + ['claude' => claude_available()]),
+        'seen' => api_seen((string) ($body['list'] ?? ''), (int) ($body['up_to'] ?? 0)),
         'actions' => api_actions(is_array($body['actions'] ?? null) ? $body['actions'] : []),
         default => api_fail(404, 'Unknown request.'),
     };
@@ -89,6 +90,7 @@ function api_card(array $item, string $kind): array
         'reason' => (string) ($item['reason'] ?? ''),
         'price_drop' => (string) ($item['price_drop'] ?? ''),
         'other_colours' => array_values($item['other_colours'] ?? []),
+        'stock_note' => product_stock_note($item),
     ];
 }
 
@@ -114,6 +116,52 @@ function api_bootstrap(): array
             'title' => $tweak['title'],
             'why' => $tweak['why'],
         ], tweaks_list()),
+        'feedback' => array_map('api_feedback', feedback_all()),
+    ];
+}
+
+/** Clear a tab's badge once the phone has shown that list. */
+function api_seen(string $list, int $upTo): void
+{
+    api_mark_seen($list, $upTo);
+    api_json(api_bootstrap());
+}
+
+function api_mark_seen(string $list, int $upTo): void
+{
+    if ($list === 'suggestions') {
+        // Only what the phone showed, and never back past what the website has shown.
+        suggestions_mark_seen(max((int) setting_get('suggestions_seen_id', '0'), min($upTo, suggestions_latest_id())));
+    } elseif ($list === 'shortlist') {
+        shortlist_mark_seen();
+    }
+}
+
+function api_feedback(array $row): array
+{
+    $changes = [];
+    foreach ($row['weights'] as $tag => $change) {
+        $changes[] = [
+            'tag' => str_replace(':', ': ', (string) $tag),
+            'change' => (float) $change,
+        ];
+    }
+    $source = empty($row['suggestion_id']) ? 'Link' : (trim((string) ($row['suggestion_reason'] ?? '')) === '' ? 'Sales' : 'Suggestions');
+    return [
+        'id' => (int) $row['id'],
+        'title' => (string) ($row['title'] ?: 'Item'),
+        'url' => (string) ($row['url'] ?? ''),
+        'brand' => (string) ($row['brand'] ?? ''),
+        'price' => $row['price'] !== null ? (float) $row['price'] : null,
+        'currency' => (string) ($row['currency'] ?? ''),
+        'decision' => (string) $row['decision'],
+        'decision_label' => FEEDBACK_LABELS[$row['decision']] ?? (string) $row['decision'],
+        'reason' => (string) ($row['reason'] ?? ''),
+        'interpretation' => (string) ($row['interpretation'] ?? ''),
+        'unclear' => !empty($row['unclear']),
+        'source' => $source,
+        'when' => date('j M', (int) strtotime((string) $row['created_at'])),
+        'changes' => $changes,
     ];
 }
 
@@ -127,13 +175,33 @@ function api_actions(array $actions): void
         }
         $id = (string) ($action['id'] ?? '');
         try {
-            $results[] = ['id' => $id, 'ok' => true, 'message' => api_run_action($action)];
+            $message = api_run_action($action);
+            $results[] = ['id' => $id, 'ok' => true, 'message' => $message];
+            api_log_action($action, true, $message);
         } catch (Throwable $e) {
             $results[] = ['id' => $id, 'ok' => false, 'message' => 'That change could not be saved.'];
+            api_log_action($action, false, job_error_detail($e));
             job_log_failure('app', job_error_detail($e));
         }
     }
     api_json(['ok' => true, 'results' => $results, 'state' => api_bootstrap()]);
+}
+
+function api_log_action(array $action, bool $ok, string $message): void
+{
+    $log = json_decode((string) setting_get('app_actions', '[]'), true) ?: [];
+    array_unshift($log, [
+        'at' => now_iso(),
+        'type' => (string) ($action['type'] ?? ''),
+        'decision' => (string) ($action['decision'] ?? ''),
+        'product_id' => $action['product_id'] ?? null,
+        'suggestion_id' => $action['suggestion_id'] ?? null,
+        'tweak_id' => $action['tweak_id'] ?? null,
+        'apply' => $action['apply'] ?? null,
+        'ok' => $ok,
+        'message' => $message,
+    ]);
+    setting_set('app_actions', json_encode(array_slice($log, 0, 20)));
 }
 
 function api_run_action(array $action): string
@@ -145,8 +213,9 @@ function api_run_action(array $action): string
             throw new InvalidArgumentException('Unknown decision.');
         }
         $reason = $decision === 'no' ? trim((string) ($action['reason'] ?? '')) : '';
-        $learned = isset($action['product_id'])
-            ? product_decide((int) $action['product_id'], $decision, $reason)
+        $productId = (int) ($action['product_id'] ?? 0);
+        $learned = $productId > 0
+            ? product_decide($productId, $decision, $reason)
             : suggestion_decide((int) ($action['suggestion_id'] ?? 0), $decision, $reason);
         if ($learned === null) {
             return 'That item had already been answered.';

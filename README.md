@@ -63,7 +63,7 @@ Claude disconnects itself after 40 requests in an hour, or 120 requests, 45 web 
 
 The live app is at [https://mike-p.co.uk/clothing-scout/](https://mike-p.co.uk/clothing-scout/).
 
-The iPhone app uses the same site. It signs in with your scout password, keeps the last copy of Suggestions, Sales, Shortlist and Profile, and sends saved answers when the phone is back online. Open `ios/ClothingScout.xcodeproj` in Xcode to install it. Xcode is required.
+The iPhone app uses the same site. It signs in with your scout password, then unlocks with Face ID. It keeps the last copy of Suggestions, Sales, Shortlist and Profile, and sends saved answers when the phone is back online. Open `ios/ClothingScout.xcodeproj` in Xcode to install it. Xcode is required.
 
 1. Copy `.deploy.env.example` to `.deploy.env` and fill in the SFTP login.
 2. Upload with `python3 scripts/deploy-sftp.py`.

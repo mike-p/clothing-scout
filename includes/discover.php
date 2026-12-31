@@ -318,7 +318,11 @@ function discover_accept(array $items, array $sources, int $limit = 8): array
             }
             $item['image_url'] = $parsed['image_url'];
             $item['description'] = $parsed['description'] ?? '';
+            $item['category'] = $parsed['category'] ?? '';
             $item['sizes'] = $parsed['sizes'] ?? null;
+            if (!empty($parsed['product_type'])) {
+                $item['product_type'] = $parsed['product_type'];
+            }
             if (!empty($parsed['structured']) && $parsed['price'] !== null) {
                 if ($item['compare_at_price'] !== null && ($parsed['currency'] !== $item['currency'] || $item['compare_at_price'] <= $parsed['price'])) {
                     $item['compare_at_price'] = null;
@@ -333,6 +337,10 @@ function discover_accept(array $items, array $sources, int $limit = 8): array
             }
         }
         if ($item['available'] === false) {
+            continue;
+        }
+        $item = catalog_confirm_hat($item);
+        if (!catalog_fits_department($item) || !price_fits($item)) {
             continue;
         }
         $item['id'] = catalog_upsert_product(null, $item);

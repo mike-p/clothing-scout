@@ -16,6 +16,7 @@ struct Card: Codable, Identifiable, Hashable {
     var reason: String
     var priceDrop: String
     var otherColours: [OtherColour]
+    var stockNote: String
 
     var label: String {
         if !retailer.isEmpty && !brand.isEmpty && retailer.localizedCaseInsensitiveContains(brand) == false && brand.localizedCaseInsensitiveContains(retailer) == false {
@@ -32,6 +33,27 @@ struct Card: Codable, Identifiable, Hashable {
         case explore
         case priceDrop = "price_drop"
         case otherColours = "other_colours"
+        case stockNote = "stock_note"
+    }
+
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        kind = try values.decode(String.self, forKey: .kind)
+        id = try values.decode(Int.self, forKey: .id)
+        url = try values.decode(String.self, forKey: .url)
+        title = try values.decode(String.self, forKey: .title)
+        brand = try values.decode(String.self, forKey: .brand)
+        retailer = try values.decode(String.self, forKey: .retailer)
+        imageUrl = try values.decode(String.self, forKey: .imageUrl)
+        price = try values.decodeIfPresent(Double.self, forKey: .price)
+        compareAtPrice = try values.decodeIfPresent(Double.self, forKey: .compareAtPrice)
+        currency = try values.decode(String.self, forKey: .currency)
+        onSale = try values.decode(Bool.self, forKey: .onSale)
+        explore = try values.decode(Bool.self, forKey: .explore)
+        reason = try values.decode(String.self, forKey: .reason)
+        priceDrop = try values.decode(String.self, forKey: .priceDrop)
+        otherColours = try values.decode([OtherColour].self, forKey: .otherColours)
+        stockNote = try values.decodeIfPresent(String.self, forKey: .stockNote) ?? ""
     }
 }
 
@@ -61,6 +83,33 @@ struct Tweak: Codable, Identifiable {
     var why: String
 }
 
+struct ScoreChange: Codable, Hashable {
+    var tag: String
+    var change: Double
+}
+
+struct FeedbackItem: Codable, Identifiable {
+    var id: Int
+    var title: String
+    var url: String
+    var brand: String
+    var price: Double?
+    var currency: String
+    var decision: String
+    var decisionLabel: String
+    var reason: String
+    var interpretation: String
+    var unclear: Bool
+    var source: String
+    var when: String
+    var changes: [ScoreChange]
+
+    enum CodingKeys: String, CodingKey {
+        case id, title, url, brand, price, currency, decision, reason, interpretation, unclear, source, when, changes
+        case decisionLabel = "decision_label"
+    }
+}
+
 struct Bootstrap: Codable {
     var savedAt: String
     var claude: Bool
@@ -70,9 +119,10 @@ struct Bootstrap: Codable {
     var shortlist: [Card]
     var profile: ProfileState
     var tweaks: [Tweak]
+    var feedback: [FeedbackItem]?
 
     enum CodingKeys: String, CodingKey {
-        case claude, status, suggestions, sales, shortlist, profile, tweaks
+        case claude, status, suggestions, sales, shortlist, profile, tweaks, feedback
         case savedAt = "saved_at"
     }
 }
@@ -97,6 +147,16 @@ struct QueuedAction: Codable, Identifiable {
     }
 }
 
+struct SeenRequest: Encodable {
+    var list: String
+    var upTo: Int
+
+    enum CodingKeys: String, CodingKey {
+        case list
+        case upTo = "up_to"
+    }
+}
+
 struct ActionReply: Codable {
     var results: [ActionResult]
     var state: Bootstrap
@@ -106,6 +166,10 @@ struct ActionResult: Codable {
     var id: String
     var ok: Bool
     var message: String
+
+    enum CodingKeys: String, CodingKey {
+        case id, ok, message
+    }
 }
 
 struct LoginReply: Codable {

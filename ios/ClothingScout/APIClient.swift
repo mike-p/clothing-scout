@@ -22,6 +22,10 @@ struct APIClient {
         try await send(route: "actions", token: token, encoded: try JSONEncoder().encode(["actions": actions]))
     }
 
+    func markSeen(token: String, list: String, upTo: Int) async throws -> Bootstrap {
+        try await send(route: "seen", token: token, encoded: try JSONEncoder().encode(SeenRequest(list: list, upTo: upTo)))
+    }
+
     private func send<T: Decodable>(route: String, token: String?, body: [String: String]? = nil, encoded: Data? = nil) async throws -> T {
         var request = URLRequest(url: URL(string: "?api=\(route)", relativeTo: base)!)
         request.httpMethod = body == nil && encoded == nil ? "GET" : "POST"
@@ -45,10 +49,15 @@ struct APIClient {
             throw APIError.offline
         }
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-        if status == 401 { throw APIError.signedOut }
+        let serverMessage = (try? JSONDecoder().decode([String: String].self, from: data))?["error"]
+        if status == 401 {
+            if token == nil {
+                throw APIError.message(serverMessage ?? "That password did not match.")
+            }
+            throw APIError.signedOut
+        }
         if status >= 400 {
-            let message = (try? JSONDecoder().decode([String: String].self, from: data))?["error"]
-            throw APIError.message(message ?? "The scout could not be reached.")
+            throw APIError.message(serverMessage ?? "The scout could not be reached.")
         }
         return try JSONDecoder().decode(T.self, from: data)
     }

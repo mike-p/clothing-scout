@@ -63,10 +63,13 @@ function catalog_upsert_product(?int $shopId, array $product): int
         }
     }
 
-    db()->prepare("UPDATE products SET description = COALESCE(NULLIF(?, ''), description), retailer = COALESCE(NULLIF(?, ''), retailer), source = CASE WHEN shop_id IS NULL THEN ? ELSE 'shop' END WHERE id = ?")
-        ->execute([(string) ($product['description'] ?? ''), (string) ($product['retailer'] ?? ''), (string) ($product['source'] ?? 'shop'), $id]);
+    db()->prepare("UPDATE products SET description = COALESCE(NULLIF(?, ''), description), retailer = COALESCE(NULLIF(?, ''), retailer), category = COALESCE(NULLIF(?, ''), category), source = CASE WHEN shop_id IS NULL THEN ? ELSE 'shop' END WHERE id = ?")
+        ->execute([(string) ($product['description'] ?? ''), (string) ($product['retailer'] ?? ''), (string) ($product['category'] ?? ''), (string) ($product['source'] ?? 'shop'), $id]);
     if (!empty($product['sizes'])) {
         db()->prepare('UPDATE products SET sizes_json = ? WHERE id = ?')->execute([json_encode($product['sizes'], JSON_UNESCAPED_UNICODE), $id]);
+    }
+    if (array_key_exists('bobble', $product) && $product['bobble'] !== null) {
+        db()->prepare('UPDATE products SET bobble = ? WHERE id = ?')->execute([(int) $product['bobble'], $id]);
     }
     return $id;
 }
@@ -127,6 +130,7 @@ function catalog_from_shopify_product(array $shop, array $item): ?array
         'brand' => $vendor,
         'retailer' => $shopName !== '' && $vendor !== $shopName ? $shopName : '',
         'product_type' => (string) ($item['product_type'] ?? ''),
+        'category' => is_array($item['tags'] ?? null) ? implode(' ', $item['tags']) : (string) ($item['tags'] ?? ''),
         'colour' => catalog_guess_colour((string) ($item['title'] ?? '') . ' ' . (is_array($item['tags'] ?? null) ? implode(' ', $item['tags']) : (string) ($item['tags'] ?? ''))),
         'image_url' => $image,
         'price' => $price,
@@ -154,6 +158,9 @@ function catalog_colours(): array
 function catalog_guess_colour(string $text): string
 {
     $text = mb_strtolower(str_replace(['-', '_'], ' ', $text));
+    if (preg_match('/\b(burnt orange|tangerine)\b/', $text)) {
+        return 'orange';
+    }
     if (preg_match('/\b(' . implode('|', catalog_colours()) . ')\b/', $text, $m)) {
         return $m[1] === 'midnight' ? 'navy' : $m[1];
     }
@@ -355,6 +362,7 @@ function catalog_parse_product_html(string $url, string $html): array
     $product['colour'] = $product['colour'] ?: catalog_guess_colour($product['title']);
     $product['image_url'] = safe_link(absolute_url($url, $product['image_url']));
     $product['description'] = ($product['description'] ?? '') ?: catalog_text(catalog_meta($html, 'og:description'));
+    $product['category'] = catalog_html_category($html);
     $product['retailer'] = catalog_meta($html, 'og:site_name');
     if ($product['compare_at_price'] !== null && $product['price'] !== null && $product['compare_at_price'] > $product['price']) {
         $product['on_sale'] = true;
@@ -401,33 +409,240 @@ function catalog_sale_link(string $html): string
     return $fallback;
 }
 
+function catalog_signal_text(array $product): string
+{
+    $sizes = $product['sizes'] ?? null;
+    if (!is_array($sizes) && !empty($product['sizes_json'])) {
+        $sizes = json_decode((string) $product['sizes_json'], true);
+    }
+    $sizeText = is_array($sizes) ? implode(' ', array_map('strval', array_keys($sizes))) : '';
+    $path = (string) parse_url((string) ($product['url'] ?? ''), PHP_URL_PATH);
+    return mb_strtolower(implode(' ', [
+        (string) ($product['title'] ?? ''),
+        (string) ($product['product_type'] ?? ''),
+        (string) ($product['description'] ?? ''),
+        (string) ($product['category'] ?? ''),
+        (string) ($product['colour'] ?? ''),
+        $path,
+        $sizeText,
+    ]));
+}
+
+function catalog_html_category(string $html): string
+{
+    $bits = [];
+    if (preg_match_all('/"@type"\s*:\s*"BreadcrumbList".{0,2500}/s', $html, $matches)) {
+        $bits[] = catalog_text($matches[0][0], 240);
+    }
+    if (preg_match('/<(?:nav|div|ol|ul)[^>]*(?:breadcrumb|breadcrumbs)[^>]*>.*?<\/(?:nav|div|ol|ul)>/is', $html, $match)) {
+        $bits[] = catalog_text($match[0], 240);
+    }
+    return trim(implode(' ', $bits));
+}
+
+function catalog_is_hat(array $product): bool
+{
+    return (bool) preg_match('/\b(hats?|beanies?|caps?|headwear|muetze|mütze)\b/u', catalog_signal_text($product));
+}
+
+function catalog_bobble_known(array $product): ?bool
+{
+    if (preg_match('/\b(bobbles?|pom[\s-]?poms?|pompoms?)\b/', catalog_signal_text($product))) {
+        return true;
+    }
+    if (!array_key_exists('bobble', $product) || $product['bobble'] === null || $product['bobble'] === '') {
+        return null;
+    }
+    return (int) $product['bobble'] === 1;
+}
+
+function catalog_looks_womenswear(array $product): bool
+{
+    $text = catalog_signal_text($product);
+    if (preg_match('/\b(women|womens|woman|female|ladies|womenswear|skirt|blouse|leggings)\b/', $text)) {
+        return true;
+    }
+    if (preg_match('/\bdress(?![ -](shirt|trouser|pant|shoe))\b/', $text) || preg_match('/\bbra\b/', $text)) {
+        return true;
+    }
+    $kindText = mb_strtolower(($product['title'] ?? '') . ' ' . ($product['product_type'] ?? ''));
+    // A jumper whose model is wearing size 10 is a women's cut, even when the title never says so.
+    if (!preg_match('/\b(shirts?|shoes?|boots?|trainers?|trousers?|jeans?|chinos?)\b/', $kindText)
+        && preg_match('/\b(?:wearing|wears)\s+(?:a\s+)?(?:uk\s+)?size\s+(6|8|10|12|14|16|18)\b/', $text)) {
+        return true;
+    }
+    return catalog_sizes_look_womens($product);
+}
+
+function catalog_sizes_look_womens(array $product): bool
+{
+    if (size_product_kind($product) !== 'top') {
+        return false;
+    }
+    $sizes = $product['sizes'] ?? null;
+    if (!is_array($sizes) && !empty($product['sizes_json'])) {
+        $sizes = json_decode((string) $product['sizes_json'], true);
+    }
+    if (!is_array($sizes) || !$sizes) {
+        return false;
+    }
+    $women = 0;
+    $other = 0;
+    foreach (array_keys($sizes) as $label) {
+        $label = strtolower(trim((string) $label));
+        if (preg_match('/^(xxs|xs|s|m|l|xl|xxl|xxxl|[2-4]xl)$/', $label) || preg_match('/\b(3[4-9]|4[0-6])\b/', $label)) {
+            $other++;
+        } elseif (preg_match('/^(?:uk\s*)?(6|8|10|12|14|16|18)$/', $label)) {
+            $women++;
+        }
+    }
+    return $women >= 3 && $other === 0;
+}
+
 function catalog_fits_department(array $product): bool
 {
     static $department = 'unknown';
     if ($department === 'unknown') {
         $department = style_get()['department'] ?? 'unknown';
     }
-    $text = strtolower(($product['title'] ?? '') . ' ' . ($product['product_type'] ?? '') . ' ' . basename((string) parse_url((string) ($product['url'] ?? ''), PHP_URL_PATH)));
+    $text = catalog_signal_text($product);
     if (preg_match('/\b(kids?|children|baby|toddler)\b/', $text)) {
         return false;
     }
     // Leave out accessories, homeware and other non-clothing that multi-brand shops also stock.
+    // Hats are handled separately: only a hat with a bobble is shown.
     $type = strtolower((string) ($product['product_type'] ?? ''));
     $kind = strtolower(($product['title'] ?? '') . ' ' . $type . ' ' . ($product['brand'] ?? ''));
-    if (preg_match('/accessor|lifestyle|lifestore|non.?apparel|homeware|home goods|publication|magazine|\bbooks?\b|jewel|eyewear|headwear|\bhats?\b|\bcaps?\b|\bbags?\b|luggage|fragrance|grooming|stationery|objects?/', $type)) {
+    if (!catalog_is_hat($product) && preg_match('/accessor|lifestyle|lifestore|non.?apparel|homeware|home goods|publication|magazine|\bbooks?\b|jewel|eyewear|headwear|\bhats?\b|\bcaps?\b|\bbags?\b|luggage|fragrance|grooming|stationery|objects?/', $type)) {
         return false;
     }
-    if (preg_match('/\b(gift ?card|gift voucher|key ?chains?|keyrings?|bracelets?|necklaces?|earrings?|pendants?|sterling silver|wallets?|bandanas?|socks?|underwear|boxer briefs|candles?|incense|ceramics?|mugs?|stickers?|sunglasses|eyewear|towels?|blankets?|tote|backpack|beanie|scarf|scarves|gloves|belts?|magazines?|card holder|washbag|gift set|hemming|stitching service)\b/', $kind)) {
+    if (preg_match('/\b(gift ?card|gift voucher|key ?chains?|keyrings?|bracelets?|necklaces?|earrings?|pendants?|sterling silver|wallets?|bandanas?|socks?|underwear|boxer briefs|candles?|incense|ceramics?|mugs?|stickers?|sunglasses|eyewear|towels?|blankets?|tote|backpack|scarf|scarves|gloves|belts?|magazines?|card holder|washbag|gift set|hemming|stitching service)\b/', $kind)) {
         return false;
     }
-    $women = (bool) preg_match('/\b(women|womens|woman|female|ladies|skirt|dress(?![ -](shirt|trouser|pant|shoe))|blouse|bra|leggings)\b/', $text);
+    if (catalog_is_hat($product) && catalog_bobble_known($product) !== true) {
+        return false;
+    }
+    $women = catalog_looks_womenswear($product);
     if ($department === 'menswear') {
         return !$women;
     }
     if ($department === 'womenswear') {
-        return $women || !preg_match('/\b(men|mens|male)\b/', $text);
+        return $women || !preg_match('/\b(men|mens|male|menswear)\b/', $text);
     }
     return true;
+}
+
+/** Look up a hat photo when the name and description do not say whether it has a bobble. */
+function catalog_confirm_hat(array $product): array
+{
+    if (!catalog_is_hat($product) || catalog_bobble_known($product) !== null) {
+        return $product;
+    }
+    $image = claude_available() ? claude_image_from_url((string) ($product['image_url'] ?? '')) : null;
+    if ($image === null) {
+        return $product;
+    }
+    $json = claude_json(
+        'Look at this hat. Return {"bobble":true} only if the hat has a bobble or pom-pom on top. Otherwise return {"bobble":false}.',
+        [$image, 'Title: ' . ($product['title'] ?? '')],
+        80
+    );
+    if (!is_array($json) || !array_key_exists('bobble', $json)) {
+        return $product;
+    }
+    $product['bobble'] = !empty($json['bobble']) ? 1 : 0;
+    if (!empty($product['id'])) {
+        db()->prepare('UPDATE products SET bobble = ? WHERE id = ?')->execute([(int) $product['bobble'], (int) $product['id']]);
+    }
+    return $product;
+}
+
+/**
+ * Before ranking, read product pages for the leading candidates and any unchecked hats.
+ * Drop womenswear and hats without a bobble.
+ */
+function catalog_review_pool(array $pool): array
+{
+    $seen = [];
+    foreach ($pool as $row) {
+        $seen[url_key((string) ($row['url'] ?? ''))] = true;
+    }
+    foreach (catalog_unchecked_hats(12) as $hat) {
+        $key = url_key((string) $hat['url']);
+        if ($key === '' || isset($seen[$key])) {
+            continue;
+        }
+        $hat['score'] = product_score($hat);
+        $pool[] = $hat;
+        $seen[$key] = true;
+    }
+
+    $review = array_slice($pool, 0, 36);
+    foreach ($pool as $row) {
+        if (catalog_is_hat($row) && catalog_bobble_known($row) === null) {
+            $review[] = $row;
+        }
+    }
+    $urls = [];
+    foreach ($review as $row) {
+        $url = (string) ($row['url'] ?? '');
+        if ($url !== '' && count($urls) < 40) {
+            $urls[$url] = true;
+        }
+    }
+    $pages = $urls ? http_get_many(array_keys($urls), 8) : [];
+    $photos = 0;
+    foreach ($pool as &$row) {
+        $url = (string) ($row['url'] ?? '');
+        $page = $pages[$url] ?? null;
+        if ($page && !empty($page['ok'])) {
+            $parsed = catalog_parse_product_html($page['url'], $page['body']);
+            $row['description'] = ($parsed['description'] ?? '') ?: (string) ($row['description'] ?? '');
+            $row['category'] = trim(($parsed['category'] ?? '') . ' ' . (string) ($row['category'] ?? ''));
+            if (!empty($parsed['product_type'])) {
+                $row['product_type'] = $parsed['product_type'];
+            }
+            if (!empty($parsed['sizes'])) {
+                $row['sizes'] = $parsed['sizes'];
+            }
+            if (!empty($parsed['image_url'])) {
+                $row['image_url'] = $parsed['image_url'];
+            }
+            if (!empty($row['id'])) {
+                catalog_upsert_product(isset($row['shop_id']) && $row['shop_id'] !== null ? (int) $row['shop_id'] : null, $row);
+            }
+        }
+        if (catalog_is_hat($row) && catalog_bobble_known($row) === null && $photos < 6) {
+            $row = catalog_confirm_hat($row);
+            $photos++;
+        }
+    }
+    unset($row);
+
+    $pool = array_values(array_filter($pool, 'catalog_fits_department'));
+    usort($pool, fn($a, $b) => ($b['score'] ?? 0) <=> ($a['score'] ?? 0));
+    return $pool;
+}
+
+function catalog_unchecked_hats(int $limit): array
+{
+    $rows = db()->query("SELECT p.*, s.name AS shop_name FROM products p LEFT JOIN shops s ON s.id = p.shop_id
+        WHERE (p.available IS NULL OR p.available = 1) AND p.price IS NOT NULL AND p.bobble IS NULL
+        ORDER BY p.last_seen_at DESC LIMIT 400")->fetchAll();
+    $hats = [];
+    foreach ($rows as $row) {
+        if (!catalog_is_hat($row) || catalog_bobble_known($row) !== null || size_fit($row) === false || !price_fits($row)) {
+            continue;
+        }
+        if (($row['currency'] && $row['currency'] !== scout_config()['currency']) || brand_is_blocked((string) ($row['brand'] ?? ''))) {
+            continue;
+        }
+        $hats[] = $row;
+        if (count($hats) >= $limit) {
+            break;
+        }
+    }
+    return $hats;
 }
 
 function catalog_browse_link(string $html): string
@@ -618,15 +833,26 @@ function catalog_style_key(array $product): string
     return $brand . '|' . (preg_replace('/[^\p{L}\p{N}]/u', '', mb_strtolower($style)) ?? $style);
 }
 
+function product_stock_note(array $row): string
+{
+    if (($row['check_status'] ?? '') === 'gone') {
+        return 'This page is gone';
+    }
+    if (array_key_exists('available', $row) && $row['available'] !== null && !(int) $row['available']) {
+        return 'Out of stock';
+    }
+    return '';
+}
+
 function products_on_sale(int $limit = 30): array
 {
-    $rows = db()->query('SELECT * FROM products WHERE on_sale = 1 AND (available IS NULL OR available = 1) ORDER BY last_seen_at DESC LIMIT 1500')->fetchAll();
+    $rows = db()->query('SELECT * FROM products WHERE on_sale = 1 ORDER BY last_seen_at DESC LIMIT 1500')->fetchAll();
     $decided = [];
     foreach (db()->query("SELECT url, title, brand FROM suggestions WHERE status IN ('yes', 'good', 'no', 'removed')") as $done) {
         $decided[url_key((string) $done['url'])] = true;
         $decided[catalog_style_key($done)] = true;
     }
-    $rows = array_values(array_filter($rows, fn($row) => size_fit($row) !== false && price_fits($row) && !isset($decided[url_key((string) $row['url'])])
+    $rows = array_values(array_filter($rows, fn($row) => (product_stock_note($row) !== '' || size_fit($row) !== false) && price_fits($row) && !isset($decided[url_key((string) $row['url'])])
         && !isset($decided[catalog_style_key($row)])
         && (empty($row['brand']) || !brand_is_blocked((string) $row['brand']))));
     foreach ($rows as &$row) {
@@ -634,7 +860,10 @@ function products_on_sale(int $limit = 30): array
     }
     unset($row);
     $rows = array_values(array_filter($rows, fn($row) => $row['score'] > -1));
-    usort($rows, fn($a, $b) => $b['score'] <=> $a['score']);
+    usort($rows, function ($a, $b) {
+        $stock = (product_stock_note($a) === '' ? 0 : 1) <=> (product_stock_note($b) === '' ? 0 : 1);
+        return $stock !== 0 ? $stock : ($b['score'] <=> $a['score']);
+    });
     // Show one colour of each item and a mix of brands.
     $picked = [];
     $perBrand = [];
@@ -654,7 +883,7 @@ function products_on_sale(int $limit = 30): array
             continue;
         }
         $key = suggestions_brand_key($row['brand'] ?? '');
-        if (($perBrand[$key] ?? 0) >= 3 || count($picked) >= $limit) {
+        if (($perBrand[$key] ?? 0) >= 2 || count($picked) >= $limit) {
             continue;
         }
         $perBrand[$key] = ($perBrand[$key] ?? 0) + 1;

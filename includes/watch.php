@@ -49,14 +49,21 @@ function watch_check_shop(array $shop): array
     return ['shop' => $shop['name'], 'saved' => $saved, 'status' => $status, 'platform' => $platform];
 }
 
+/** Items due a price check: the Shortlist first, then sale items, longest unchecked first. */
+function watch_recheck_due(int $limit, int $olderThan): array
+{
+    $stmt = db()->prepare("SELECT p.* FROM products p
+        WHERE MAX(p.last_seen_at, COALESCE(p.check_tried_at, '')) < ? AND (p.url IN (SELECT url FROM suggestions WHERE status = 'yes') OR p.on_sale = 1)
+        ORDER BY p.url IN (SELECT url FROM suggestions WHERE status = 'yes') DESC,
+            MAX(p.last_seen_at, COALESCE(p.check_tried_at, '')) ASC LIMIT " . $limit);
+    $stmt->execute([gmdate('c', time() - $olderThan)]);
+    return $stmt->fetchAll();
+}
+
+/** Refresh prices on saved and sale items that the latest shop check did not cover. */
 function watch_recheck_saved(int $limit = 20, int $olderThan = 86400): int
 {
-    // Refresh prices on shortlisted items that the latest shop check did not cover.
-    $stmt = db()->prepare("SELECT p.* FROM products p
-        WHERE MAX(p.last_seen_at, COALESCE(p.check_tried_at, '')) < ? AND p.url IN (SELECT url FROM suggestions WHERE status = 'yes')
-        ORDER BY MAX(p.last_seen_at, COALESCE(p.check_tried_at, '')) ASC LIMIT " . $limit);
-    $stmt->execute([gmdate('c', time() - $olderThan)]);
-    $rows = $stmt->fetchAll();
+    $rows = watch_recheck_due($limit, $olderThan);
     $pages = http_get_many(array_column($rows, 'url'), 8);
     $updated = 0;
     foreach ($rows as $row) {
@@ -75,6 +82,8 @@ function watch_recheck_saved(int $limit = 20, int $olderThan = 86400): int
         $row['price'] = $parsed['price'];
         $row['available'] = $parsed['available'];
         $row['sizes'] = $parsed['sizes'] ?? null;
+        $row['description'] = ($parsed['description'] ?? '') ?: ($row['description'] ?? '');
+        $row['category'] = ($parsed['category'] ?? '') ?: ($row['category'] ?? '');
         $row['on_sale'] = $row['compare_at_price'] !== null && (float) $row['compare_at_price'] > $parsed['price'];
         catalog_upsert_product($row['shop_id'] !== null ? (int) $row['shop_id'] : null, $row);
         $updated++;

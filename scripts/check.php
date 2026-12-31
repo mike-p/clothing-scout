@@ -95,8 +95,23 @@ check('paused jacket boost is held back', preference_paused(['title' => 'Fleece 
 check('overshirt is not paused as a shirt', preference_paused(['title' => 'Navy Overshirt'], 'type:shirt'), false);
 check('t-shirt is not a shirt', in_array('type:shirt', product_tags(['title' => 'Plain T-shirt']), true), false);
 check('short means cropped', tag_normalise('fit:short'), 'fit:cropped');
+check('burnt orange is orange', tag_normalise('colour:orange (burnt)'), 'colour:orange');
+check('tangerine is orange', catalog_guess_colour('Tangerine sweatshirt'), 'orange');
+check('sweatshirt labels match', tag_normalise('type:japanese sweatshirt'), 'type:sweatshirt');
+check('cable knit is one trait', tag_normalise('detail:cable knit'), 'detail:cable');
+check('brand name is not a colour', in_array('colour:white', product_tags(['title' => 'Whitesville Sweatpants', 'brand' => 'Whitesville', 'colour' => 'navy']), true), false);
+check('navy sweatpants stay navy', in_array('colour:navy', product_tags(['title' => 'Whitesville Sweatpants', 'brand' => 'Whitesville', 'colour' => 'navy']), true), true);
 check('jpeg photo', claude_image_type("\xFF\xD8\xFF\xE0"), 'image/jpeg');
 check('page is not a photo', claude_image_type('<html>'), '');
+check('bobble hat is shown', catalog_fits_department(['title' => 'Navy Bobble Hat', 'product_type' => 'Bobble hat']), true);
+check('hat without a bobble is left out', catalog_fits_department(['title' => 'SE10 Ribbed Wool', 'description' => 'A classic ribbed knit hat in lambswool.']), false);
+check('beanie without a bobble is left out', catalog_fits_department(['title' => "Heimat 'Muetze' Expedition Hat", 'product_type' => 'Beanies', 'description' => 'The mother of all hats.']), false);
+check('bobble in the description is enough', catalog_fits_department(['title' => 'Lambswool Hat', 'description' => 'Hand knit with a wool bobble.']), true);
+check('women in the link are left out', catalog_fits_department(['title' => 'Crew Jumper', 'url' => 'https://shop.test/women/crew-jumper']), false);
+check('model wearing size 10 is womenswear', catalog_fits_department(['title' => 'Crew Jumper', 'product_type' => 'Knitwear', 'description' => 'Model is 5\'9" and is wearing size 10. Dropped shoulder.']), false);
+check('men\'s jumper stays', catalog_fits_department(['title' => 'Crew Jumper', 'product_type' => 'Knitwear', 'description' => 'Model is wearing size M.', 'sizes' => ['M' => true, 'L' => true]]), true);
+check('women\'s size run is left out', catalog_fits_department(['title' => 'Wool Jumper', 'product_type' => 'Knitwear', 'sizes' => ['8' => true, '10' => true, '12' => true, '14' => true]]), false);
+check('breadcrumb women is left out', catalog_looks_womenswear(['title' => 'Crew Jumper', 'category' => 'Home Women Knitwear']), true);
 
 // Feedback
 check('colour complaint', feedback_tags_from_reason(['title' => 'Navy Overshirt', 'brand' => 'Folk'], 'bad colour'), ['colour:navy']);
@@ -126,6 +141,28 @@ check('price drop flagged', shortlist_new_drops(), 1);
 shortlist_mark_seen();
 check('price drop seen', shortlist_new_drops(), 0);
 
+catalog_upsert_product(null, ['url' => 'https://shop.test/products/field-jacket-navy', 'title' => 'Field Jacket - Navy', 'price' => 70.0]);
+api_mark_seen('shortlist', 0);
+check('app clears price drop badge', shortlist_new_drops(), 0);
+db()->exec("UPDATE products SET last_seen_at = '2020-01-02T00:00:00+00:00'");
+db()->exec("UPDATE products SET last_seen_at = '2020-01-03T00:00:00+00:00' WHERE id = " . (int) $first);
+check('shortlist is rechecked before sales', array_map('intval', array_column(watch_recheck_due(1, 86400), 'id')), [(int) $first]);
+check('sales are still rechecked', count(watch_recheck_due(20, 86400)) > 1, true);
+db()->prepare('UPDATE products SET last_seen_at = ?')->execute([now_iso()]);
+
+suggestions_mark_seen(0);
+$newId = [];
+foreach (['one', 'two'] as $slug) {
+    db()->prepare("INSERT INTO suggestions(url, title, price, status, created_at) VALUES(?, 'Shirt', 50, 'pending', ?)")->execute(['https://shop.test/new-' . $slug, now_iso()]);
+    $newId[] = (int) db()->lastInsertId();
+}
+api_mark_seen('suggestions', $newId[0]);
+check('app clears only what it showed', suggestions_new_count(), 1);
+api_mark_seen('suggestions', $newId[1]);
+api_mark_seen('suggestions', $newId[0]);
+check('app never brings a badge back', suggestions_new_count(), 0);
+db()->exec("DELETE FROM suggestions WHERE url LIKE 'https://shop.test/new-%'");
+
 $id = (int) feedback_all()[0]['id'];
 feedback_correct($id, 'good', '');
 check('correction replaces score', $near(preference_effective('brand:folk')), 0.9);
@@ -133,6 +170,11 @@ check('correction leaves shortlist', count(suggestions_liked()), 0);
 feedback_undo($id);
 check('undo restores score', $near(preference_effective('brand:folk')), 0.0);
 check('undo returns item to sales', count(products_on_sale()), 1);
+db()->exec("UPDATE products SET available = 0, check_status = 'gone' WHERE title LIKE 'Field Jacket%'");
+$goneSale = products_on_sale();
+check('gone sale stays listed', count($goneSale), 1);
+check('gone sale is labelled', product_stock_note($goneSale[0]), 'This page is gone');
+db()->exec("UPDATE products SET available = 1, check_status = '' WHERE title LIKE 'Field Jacket%'");
 
 product_decide($first, 'no', 'hmm');
 check('unclear reason flagged', feedback_all()[0]['unclear'], true);
@@ -142,6 +184,20 @@ tweak_add('scores', 'More Folk', 'Test', ['scores' => ['brand:folk' => 1.0]]);
 tweak_decide(1, true);
 tweak_decide(1, true);
 check('tweak applies once', $near(preference_effective('brand:folk')), 1.0);
+
+// Another process saving between a read and a write must not block the write.
+$other = new PDO('sqlite:' . $dir . '/check.sqlite');
+foreach (['fetch', 'fetchColumn'] as $read) {
+    $open = db()->query('SELECT COUNT(*) FROM products');
+    $open->$read();
+    $other->exec("INSERT OR REPLACE INTO settings(key, value) VALUES('other', '{$read}')");
+    try {
+        setting_set('lock_check', $read);
+    } catch (PDOException $e) {
+    }
+    check("write after {$read} is not locked", setting_get('lock_check'), $read);
+}
+unset($other, $open);
 
 // Background failures
 setting_set('suggestion_job', json_encode(['id' => 'x', 'state' => 'running', 'started' => time() - 1000]));

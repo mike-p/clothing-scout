@@ -2,6 +2,28 @@
 
 declare(strict_types=1);
 
+/**
+ * Closes a query once its row has been read. A half-read query keeps an old view of the
+ * database open, and the next write then fails at once with "database is locked" if
+ * anything else has saved in the meantime. Use fetchAll() or foreach to read several rows.
+ */
+final class ScoutStatement extends PDOStatement
+{
+    public function fetch(int $mode = PDO::FETCH_DEFAULT, int $cursorOrientation = PDO::FETCH_ORI_NEXT, int $cursorOffset = 0): mixed
+    {
+        $row = parent::fetch($mode, $cursorOrientation, $cursorOffset);
+        $this->closeCursor();
+        return $row;
+    }
+
+    public function fetchColumn(int $column = 0): mixed
+    {
+        $value = parent::fetchColumn($column);
+        $this->closeCursor();
+        return $value;
+    }
+}
+
 function db(): PDO
 {
     static $pdo = null;
@@ -18,6 +40,7 @@ function db(): PDO
     $pdo = new PDO('sqlite:' . $path, null, null, [
         PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
         PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
+        PDO::ATTR_STATEMENT_CLASS => [ScoutStatement::class],
     ]);
     $pdo->exec('PRAGMA busy_timeout = 5000');
     $pdo->exec('PRAGMA foreign_keys = ON');
@@ -180,10 +203,13 @@ SQL);
     db_add_column($pdo, 'products', 'sizes_json', 'TEXT');
     db_add_column($pdo, 'products', 'check_status', "TEXT NOT NULL DEFAULT ''");
     db_add_column($pdo, 'products', 'check_tried_at', 'TEXT');
+    db_add_column($pdo, 'products', 'category', 'TEXT');
+    db_add_column($pdo, 'products', 'bobble', 'INTEGER');
     db_add_column($pdo, 'feedback', 'product_url', 'TEXT');
     db_add_column($pdo, 'feedback', 'product_title', 'TEXT');
     db_add_column($pdo, 'feedback', 'interpretation', 'TEXT');
     db_add_column($pdo, 'feedback', 'weights_json', 'TEXT');
+    preferences_merge_aliases();
 }
 
 function db_add_column(PDO $pdo, string $table, string $column, string $definition): void

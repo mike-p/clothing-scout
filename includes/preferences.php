@@ -59,10 +59,63 @@ function tag_normalise(string $tag): string
         // Vague length words would also catch shorts and short sleeves.
         $value = ['short' => 'cropped', 'too short' => 'cropped', 'short length' => 'cropped', 'short cut' => 'cropped'][$value] ?? $value;
     }
+    if ($kind === 'colour') {
+        $value = trim(preg_replace('/\s+/', ' ', str_replace(['(', ')', '-', '_'], ' ', $value)) ?? $value);
+        $value = [
+            'burnt orange' => 'orange',
+            'orange burnt' => 'orange',
+            'tangerine' => 'orange',
+            'gray' => 'grey',
+        ][$value] ?? $value;
+    }
+    if ($kind === 'type') {
+        $value = trim(preg_replace('/\s+/', ' ', str_replace(['(', ')', '_', '-'], ' ', $value)) ?? $value);
+        if (preg_match('/\bsweatshirts?\b/', $value)) {
+            $value = 'sweatshirt';
+        }
+    }
+    if (in_array($kind, ['detail', 'pattern', 'fabric'], true) && (preg_match('/\bcable\b/', $value) || $value === 'aran')) {
+        $kind = 'detail';
+        $value = 'cable';
+    }
     if ($kind === 'type' && mb_strlen($value) > 4 && str_ends_with($value, 's') && !str_ends_with($value, 'ss')) {
         $value = mb_substr($value, 0, -1);
     }
     return $kind . ':' . mb_substr($value, 0, 60);
+}
+
+/** Fold stored scores that now mean the same trait into one row. */
+function preferences_merge_aliases(): void
+{
+    $rows = db()->query('SELECT tag, score, updated_at FROM preference_scores')->fetchAll();
+    $merged = [];
+    $changed = false;
+    foreach ($rows as $row) {
+        $tag = tag_normalise((string) $row['tag']);
+        if ($tag === '') {
+            continue;
+        }
+        if ($tag !== (string) $row['tag']) {
+            $changed = true;
+        }
+        $score = preference_decayed((float) $row['score'], (string) $row['updated_at']);
+        if (!isset($merged[$tag])) {
+            $merged[$tag] = $score;
+        } else {
+            $merged[$tag] += $score;
+            $changed = true;
+        }
+    }
+    if (!$changed) {
+        return;
+    }
+    db()->exec('DELETE FROM preference_scores');
+    $insert = db()->prepare('INSERT INTO preference_scores(tag, score, updated_at) VALUES(?, ?, ?)');
+    $now = now_iso();
+    foreach ($merged as $tag => $score) {
+        $insert->execute([$tag, max(-8.0, min(8.0, $score)), $now]);
+    }
+    preference_map(true);
 }
 
 function preference_decayed(float $score, string $updatedAt): float
@@ -149,6 +202,10 @@ function product_tags(array $product): array
     ]));
     // Read colour from the item itself, so a contrast trim in the description is not counted.
     $colourText = mb_strtolower(str_replace(['-', '_'], ' ', implode(' ', [$product['title'] ?? '', $product['colour'] ?? '', $colourway])));
+    $brandName = mb_strtolower(trim((string) ($product['brand'] ?? '')));
+    if ($brandName !== '') {
+        $colourText = trim(preg_replace('/\b' . preg_quote($brandName, '/') . '\b/', ' ', $colourText) ?? $colourText);
+    }
     if (catalog_guess_colour($colourText) === '' && empty($product['colour']) && $colourway === '') {
         $colourText = mb_strtolower((string) ($product['description'] ?? ''));
     }
@@ -159,7 +216,7 @@ function product_tags(array $product): array
         }
         $pattern = '/\b' . preg_quote($value, '/') . '/';
         if ($kind === 'colour') {
-            $found = preg_match($pattern, $colourText);
+            $found = preg_match('/\b' . preg_quote($value, '/') . '\b/', $colourText);
         } elseif ($kind === 'type') {
             $found = preg_match('/(?<![\w-])' . preg_quote($value, '/') . '/', $typeText);
         } elseif ($kind === 'fit') {
@@ -171,13 +228,12 @@ function product_tags(array $product): array
             $tags[] = $tag;
         }
     }
-    foreach (catalog_colours() as $colour) {
-        if (preg_match('/\b' . $colour . '\b/', $colourText)) {
-            $tags[] = 'colour:' . ($colour === 'midnight' ? 'navy' : $colour);
-        }
+    $guessed = catalog_guess_colour($colourText);
+    if ($guessed !== '') {
+        $tags[] = tag_normalise('colour:' . $guessed);
     }
 
-    return array_values(array_unique(array_filter($tags)));
+    return array_values(array_unique(array_filter(array_map('tag_normalise', $tags))));
 }
 
 /** True when the maker and the shop are the same name, allowing for a missing maker. */
@@ -366,7 +422,18 @@ function feedback_learn(array $product, string $decision, string $reason = '', f
         }
     }
 
-    return [$weights, $interpretation];
+    $merged = [];
+    foreach ($weights as $tag => $delta) {
+        $tag = tag_normalise((string) $tag);
+        if ($tag === '') {
+            continue;
+        }
+        if (!isset($merged[$tag]) || abs((float) $delta) > abs($merged[$tag])) {
+            $merged[$tag] = (float) $delta;
+        }
+    }
+
+    return [$merged, $interpretation];
 }
 
 function record_feedback(?int $suggestionId, array $product, string $decision, string $reason = '', float $strength = 1.0): string
