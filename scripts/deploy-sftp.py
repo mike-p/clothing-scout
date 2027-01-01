@@ -34,8 +34,6 @@ SKIP_NAMES = {".git", ".DS_Store", "config.php", ".deploy.env", ".local-login", 
 # Backups kept: the newest few, plus the last one from each recent day.
 KEEP_NEWEST = 5
 KEEP_DAYS = 7
-# Off until Mike has agreed the first files to go. Until then old backups are only listed.
-TIDY_DELETES = False
 BACKUP_NAME = re.compile(r"live-backup-(\d{4}-\d{2}-\d{2})(?:-(\d{4}|\d{6}))?\.sqlite")
 
 
@@ -82,9 +80,6 @@ def backups_to_remove(names: list[str], today: date) -> list[str]:
 
 def tidy_backups(folder: Path) -> None:
     old = backups_to_remove([p.name for p in folder.glob("live-backup-*.sqlite")], date.today())
-    if old and not TIDY_DELETES:
-        print("Old backups that would be removed (nothing was):", ", ".join(old))
-        return
     for name in old:
         for suffix in ("", "-wal", "-shm"):
             (folder / (name + suffix)).unlink(missing_ok=True)

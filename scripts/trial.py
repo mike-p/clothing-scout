@@ -115,6 +115,8 @@ def main() -> int:
             compose(trial, "down", "--rmi", "local")
         shutil.rmtree(trial)
         print("Removed", trial)
+        if not any(TRIALS.iterdir()):
+            TRIALS.rmdir()
         return 0
 
     change = patch(trial)

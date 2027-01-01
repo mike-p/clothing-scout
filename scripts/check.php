@@ -419,6 +419,10 @@ check('set is small, with the total', [count($set['items']), $set['size'], $set[
 check('set mixes brands', max(array_count_values(array_column($set['items'], 'brand'))), 2);
 $firstSet = array_column($set['items'], 'id');
 check('set stays the same', array_column(sales_set()['items'], 'id'), $firstSet);
+// Already known, so approving one does not go looking for a real website with that name.
+foreach (range(0, 9) as $i) {
+    db()->prepare("INSERT OR IGNORE INTO brands(name, source, created_at) VALUES(?, 'test', '')")->execute(['Brand ' . $i]);
+}
 product_decide((int) $firstSet[0], 'good');
 $left = array_column(sales_set()['items'], 'id');
 check('answering shortens the set', [count($left), array_diff($left, $firstSet)], [19, []]);
