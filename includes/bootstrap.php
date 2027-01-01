@@ -45,13 +45,38 @@ function scout_base(): string
     return $dir;
 }
 
+// Pages people can visit, each with the address shown for it.
+const SCOUT_PAGES = [
+    'suggestions' => 'suggestions',
+    'sales' => 'sales',
+    'liked' => 'shortlist',
+    'shops' => 'shops',
+    'feedback' => 'feedback',
+    'profile' => 'profile',
+    'setup' => 'setup',
+    'login' => 'login',
+    'logout' => 'logout',
+];
+
 function scout_url(string $page = ''): string
 {
-    $base = scout_base();
-    if ($page === '') {
-        return $base === '' ? '/' : $base . '/';
+    return scout_base() . '/' . ($page === '' ? '' : rawurlencode(SCOUT_PAGES[$page] ?? $page));
+}
+
+/** The page asked for, from the address or from an old ?page= link. */
+function scout_page(): string
+{
+    if (isset($_GET['page'])) {
+        return (string) $_GET['page'];
     }
-    return ($base === '' ? '' : $base) . '/?page=' . rawurlencode($page);
+    $path = (string) parse_url((string) ($_SERVER['REQUEST_URI'] ?? '/'), PHP_URL_PATH);
+    $base = scout_base() . '/';
+    $slug = trim(str_starts_with($path, $base) ? substr($path, strlen($base)) : $path, '/');
+    if ($slug === '' || $slug === 'index.php') {
+        return 'suggestions';
+    }
+    $page = array_search($slug, SCOUT_PAGES, true);
+    return $page === false ? $slug : $page;
 }
 
 function scout_asset(string $path): string

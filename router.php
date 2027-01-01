@@ -7,4 +7,6 @@ if ((str_starts_with($path, '/assets/') || in_array($path, ['/cron.php', '/robot
     return false;
 }
 
+// Page addresses such as /sales are all answered by index.php at the root.
+$_SERVER['SCRIPT_NAME'] = '/index.php';
 require __DIR__ . '/index.php';

@@ -67,7 +67,7 @@ function error_request(): string
     }
     $word = fn(mixed $value) => is_string($value) ? mb_substr(preg_replace('/[^\w-]/', '', $value) ?? '', 0, 40) : '';
     $parts = [(string) ($_SERVER['REQUEST_METHOD'] ?? '')];
-    foreach (['api' => $_GET['api'] ?? '', 'page' => $_GET['page'] ?? '', 'action' => $_POST['action'] ?? ''] as $name => $value) {
+    foreach (['api' => $_GET['api'] ?? '', 'page' => isset($_GET['api']) ? '' : scout_page(), 'action' => $_POST['action'] ?? ''] as $name => $value) {
         if ($word($value) !== '') {
             $parts[] = $name . ' ' . $word($value);
         }
@@ -176,7 +176,7 @@ function error_respond(string $detail): void
     if (!headers_sent()) {
         http_response_code(500);
     }
-    if (in_array(error_source(), ['app', 'weekly check'], true) || ($_GET['page'] ?? '') === 'status') {
+    if (in_array(error_source(), ['app', 'weekly check'], true) || scout_page() === 'status') {
         if (!headers_sent()) {
             header('Content-Type: application/json');
         }

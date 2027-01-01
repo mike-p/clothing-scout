@@ -127,7 +127,7 @@ def put_files(sftp: paramiko.SFTPClient, remote: str, files: dict[str, bytes | N
 def site_problem(url: str) -> str:
     """Load the login page, which runs all the scout's code and opens the database."""
     try:
-        request = urllib.request.Request(url + "?page=login", headers={"User-Agent": "Mozilla/5.0"})
+        request = urllib.request.Request(url.rstrip("/") + "/login", headers={"User-Agent": "Mozilla/5.0"})
         with urllib.request.urlopen(request, timeout=20) as reply:
             body = reply.read().decode("utf-8", "replace")
     except Exception as error:  # noqa: BLE001

@@ -452,5 +452,19 @@ foreach (array_keys(JOBS) as $key) {
     job_save($key, []);
 }
 
+// Page addresses
+$_SERVER['SCRIPT_NAME'] = '/scout/index.php';
+check('readable address', scout_url('sales'), '/scout/sales');
+check('address can differ from the code name', scout_url('liked'), '/scout/shortlist');
+check('home address', scout_url(), '/scout/');
+$at = function (string $uri): string {
+    $_SERVER['REQUEST_URI'] = $uri;
+    return scout_page();
+};
+check('page from address', [$at('/scout/shortlist?x=1'), $at('/scout/sales/'), $at('/scout/'), $at('/scout/index.php')], ['liked', 'sales', 'suggestions', 'suggestions']);
+$_GET['page'] = 'feedback';
+check('old link still read', $at('/scout/?page=feedback'), 'feedback');
+unset($_GET['page'], $_SERVER['REQUEST_URI'], $_SERVER['SCRIPT_NAME']);
+
 echo $failures ? "{$failures} of {$count} checks failed\n" : "All {$count} checks passed\n";
 exit($failures ? 1 : 0);
