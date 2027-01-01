@@ -95,7 +95,7 @@ The live app is at [https://mike-p.co.uk/clothing-scout/](https://mike-p.co.uk/c
 
 The iPhone app uses the same site. It signs in with your scout password, then unlocks with Face ID. It has the same pages and actions as the website: Shops has its own tab, and Feedback, Brands, updates, preference scores, wardrobe history and recent errors open from Profile. It keeps the last copy of each page, and sends saved answers when the phone is back online. Open `ios/ClothingScout.xcodeproj` in Xcode to install it. Xcode is required.
 
-1. Copy `.deploy.env.example` to `.deploy.env` and fill in the SFTP login. The script needs Python's `paramiko` (`pip3 install paramiko`).
+1. Copy `.deploy.env.example` to `.deploy.env` and set `SFTP_REMOTE_PATH` to the scout's own folder. The login is read from `../Mikes-Website/.deploy.env` if that exists; if not, fill it in here too. The script needs Python's `paramiko` (`pip3 install paramiko`).
 2. Upload with `python3 scripts/deploy-sftp.py`. It runs the checks, saves a copy of the live database in `data/` (which git ignores), uploads only what changed, and puts the old version back if the site stops loading. Add `--dry-run` to see what would change.
 3. Put `config.php` on the server once.
 4. A weekly cron calls `/clothing-scout/cron.php` on Mondays at 06:15.

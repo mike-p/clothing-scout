@@ -6,6 +6,7 @@ from __future__ import annotations
 import io
 import json
 import os
+import posixpath
 import sqlite3
 import subprocess
 import sys
@@ -20,28 +21,36 @@ except ImportError:
     sys.exit(1)
 
 ROOT = Path(__file__).resolve().parents[1]
+# The public site's checkout, next to this one, holds the login for the same hosting account.
+SHARED_ENV = ROOT.parent / "Mikes-Website" / ".deploy.env"
+LOGIN_KEYS = ("SFTP_HOST", "SFTP_PORT", "SFTP_USER", "SFTP_PASSWORD")
 SKIP_NAMES = {".git", ".DS_Store", "config.php", ".deploy.env", ".local-login", ".production-login", "production-config.php", "scout.sqlite", "scout.sqlite-wal", "scout.sqlite-shm", "scout.sqlite-journal", "cron.log"}
 
 
-def load_env() -> dict[str, str]:
+def read_env(path: Path) -> dict[str, str]:
     values: dict[str, str] = {}
-    for path in (ROOT / ".deploy.env",):
-        if not path.is_file():
-            continue
+    if path.is_file():
         for line in path.read_text().splitlines():
             line = line.strip()
             if not line or line.startswith("#") or "=" not in line:
                 continue
             key, _, value = line.partition("=")
             values.setdefault(key.strip(), value.strip().strip("'\""))
+    return values
+
+
+def load_env() -> dict[str, str]:
+    values = read_env(ROOT / ".deploy.env")
+    # Only the login is shared. The other file's folder and address belong to the main site.
+    values.update({key: value for key, value in read_env(SHARED_ENV).items() if key in LOGIN_KEYS and value})
     for key in ("SFTP_HOST", "SFTP_USER", "SFTP_PORT", "SFTP_PASSWORD", "SFTP_REMOTE_PATH", "SITE_URL"):
         if os.environ.get(key):
             values[key] = os.environ[key]
     values.setdefault("SFTP_PORT", "22")
-    values.setdefault("SFTP_REMOTE_PATH", "/clothing-scout")
     values.setdefault("SITE_URL", "https://mike-p.co.uk/clothing-scout/")
-    if values["SFTP_REMOTE_PATH"].strip("/") == "":
-        raise SystemExit("Refusing to deploy into the webspace root.")
+    # No default: the folder must be named, and must not resolve to the top of the web space.
+    if posixpath.normpath("/" + values.get("SFTP_REMOTE_PATH", "")).strip("/") == "":
+        raise SystemExit("Nothing was deployed. Set SFTP_REMOTE_PATH in the scout's .deploy.env to its own folder, not the webspace root.")
     return values
 
 
