@@ -34,7 +34,7 @@ function job_get(string $key): array
     $job = is_array($job) ? $job : [];
     if (job_is_active($job) && (time() - (int) ($job['started'] ?? 0) > JOBS[$key]['timeout']
         || (!empty($job['step_at']) && time() - (int) $job['step_at'] > JOB_QUIET))) {
-        $step = !empty($job['step']) ? ' Last step: ' . $job['step'] . ' at ' . gmdate('H:i:s', (int) $job['step_at']) . ' UTC, using ' . ($job['memory'] ?? 0) . ' MB.' : '';
+        $step = !empty($job['step']) ? ' Last step: ' . $job['step'] . ' at ' . gmdate('H:i:s', (int) $job['step_at']) . ' UTC, using ' . ($job['memory'] ?? 0) . ' MB (' . ($job['reserved'] ?? 0) . ' MB reserved).' : '';
         job_log_failure(JOBS[$key]['name'], 'Stopped without finishing while ' . $job['state'] . '.' . $step);
         $job = ['state' => 'failed', 'message' => JOBS[$key]['stalled']] + $job;
         job_save($key, $job);
@@ -45,6 +45,23 @@ function job_get(string $key): array
 function job_save(string $key, array $job): void
 {
     setting_set($key, json_encode($job));
+    job_trace($key, $job);
+}
+
+/** Keep a short history of each job's states and steps, since only the latest is otherwise kept. */
+function job_trace(string $key, array $job): void
+{
+    if ($job === []) {
+        return;
+    }
+    $line = json_encode(['at' => gmdate('c'), 'job' => $key] + array_intersect_key($job, array_flip(['id', 'state', 'step', 'memory', 'reserved', 'count'])), JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE);
+    $path = dirname(error_log_path()) . '/jobs.log';
+    if ((int) @filesize($path) > 200000) {
+        @rename($path, $path . '.old');
+    }
+    if (@file_put_contents($path, $line . "\n", FILE_APPEND | LOCK_EX) !== false) {
+        @chmod($path, 0600);
+    }
 }
 
 function job_is_active(array $job): bool
@@ -123,7 +140,7 @@ function job_step(string $step, ?array $start = null): void
     [$key, $id] = $current;
     $job = job_get($key);
     if (($job['id'] ?? '') === $id && ($job['state'] ?? '') === 'running') {
-        job_save($key, ['step' => $step, 'step_at' => time(), 'memory' => (int) round(memory_get_peak_usage(true) / 1048576)] + $job);
+        job_save($key, ['step' => $step, 'step_at' => time(), 'memory' => (int) round(memory_get_peak_usage(true) / 1048576), 'reserved' => job_reserved_mb()] + $job);
     }
 }
 
@@ -185,6 +202,32 @@ function job_cli(): string
     return '';
 }
 
+/**
+ * The shell that runs a job. A process the host kills cannot report it, so the shell waits and does,
+ * with the last thing the process said. It also caps glibc's memory arenas: each thread that opens a page
+ * would otherwise reserve 64 MB of address space, and the host counts that against its limit.
+ * Arguments: php, worker, job key, job id, output file, job name, error log.
+ */
+function job_worker_script(): string
+{
+    return <<<'SH'
+export MALLOC_ARENA_MAX=2
+umask 077
+"$1" "$2" "$3" "$4" > "$5" 2>&1
+code=$?
+if [ "$code" -ne 0 ]; then
+    last=$(tail -n 1 "$5" | tr -cd 'A-Za-z0-9 .,:_()[]-' | cut -c1-200)
+    printf '{"at":"%s","job":"%s","kind":"failure","detail":"The background process ended with exit status %s (137: killed, 139: crashed). It last said: %s","request":"","trace":[]}\n' "$(date -u +%Y-%m-%dT%H:%M:%S+00:00)" "$6" "$code" "${last:-nothing}" >> "$7"
+fi
+SH;
+}
+
+/** The most address space this process has reserved, in MB, which is what the host limits. 0 where it cannot be read. */
+function job_reserved_mb(): int
+{
+    return preg_match('/^VmPeak:\s+(\d+)/m', (string) @file_get_contents('/proc/self/status'), $m) ? (int) round((int) $m[1] / 1024) : 0;
+}
+
 /** Start a queued job in a separate process. Returns false if it could not be started. */
 function job_spawn(string $key, string $id): bool
 {
@@ -192,11 +235,9 @@ function job_spawn(string $key, string $id): bool
     if ($php === '') {
         return false;
     }
-    // A process the host kills cannot report it, so a small shell waits for it and does. Its last output is kept.
-    $script = 'umask 077; "$1" "$2" "$3" "$4" > "$5" 2>&1; code=$?; [ "$code" -eq 0 ] || printf \'{"at":"%s","job":"%s","kind":"failure","detail":"The background process ended with exit status %s (137: killed, 139: crashed).","request":"","trace":[]}\n\' "$(date -u +%Y-%m-%dT%H:%M:%S+00:00)" "$6" "$code" >> "$7"';
     $log = error_log_path();
     $args = ['sh', $php, __DIR__ . '/job-worker.php', $key, $id, dirname($log) . '/' . $key . '.out', JOBS[$key]['name'], $log];
-    exec('nohup sh -c ' . escapeshellarg($script) . ' ' . implode(' ', array_map('escapeshellarg', $args)) . ' > /dev/null 2>&1 < /dev/null &');
+    exec('nohup sh -c ' . escapeshellarg(job_worker_script()) . ' ' . implode(' ', array_map('escapeshellarg', $args)) . ' > /dev/null 2>&1 < /dev/null &');
     for ($i = 0; $i < 30; $i++) {
         if ((job_get($key)['state'] ?? '') !== 'queued') {
             return true;

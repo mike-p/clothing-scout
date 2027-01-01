@@ -12,3 +12,6 @@ data/cron.log
 .DS_Store
 __pycache__/
 .env
+data/debug.key
+data/debug-failures
+data/jobs.log*

@@ -123,6 +123,7 @@ require_once __DIR__ . '/alerts.php';
 require_once __DIR__ . '/feedback.php';
 require_once __DIR__ . '/actions.php';
 require_once __DIR__ . '/api.php';
+require_once __DIR__ . '/debug.php';
 require_once __DIR__ . '/watch.php';
 require_once __DIR__ . '/stockists.php';
 require_once __DIR__ . '/view.php';

@@ -13,3 +13,6 @@ data/errors.log*
 __pycache__/
 xcuserdata/
 .env
+data/debug.key
+data/debug-failures
+data/jobs.log*

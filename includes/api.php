@@ -8,6 +8,10 @@ function api_handle(string $route): void
 {
     header('Content-Type: application/json; charset=utf-8');
     header('Cache-Control: no-store');
+    // Has its own key, and is answered before anything that signs in or changes things.
+    if ($route === 'debug') {
+        debug_handle();
+    }
     $body = api_body();
 
     if ($route === 'login' && $_SERVER['REQUEST_METHOD'] === 'POST') {

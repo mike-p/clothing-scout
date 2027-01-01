@@ -356,6 +356,16 @@ check('phone is told which responses are older', array_map(fn($days) => api_feed
 check('phone can correct a response', [feedback_find((int) $response['id'])['decision'], suggestions_liked()[0]['id'] ?? null], ['yes', $phoneId]);
 action_run(['type' => 'undo_feedback', 'feedback_id' => $response['id']]);
 check('phone can undo a response', [feedback_find((int) $response['id']), array_column(suggestions_pending(), 'id')], [null, [$phoneId]]);
+// The shell around a job caps memory arenas and reports how a failed process ended.
+$fake = $dir . '/fake-php';
+file_put_contents($fake, "#!/bin/sh\necho \"arenas=\$MALLOC_ARENA_MAX\"\necho 'Out of memory \"quoted\"'\nexit 1\n");
+chmod($fake, 0700);
+$shellLog = $dir . '/shell.log';
+exec('sh -c ' . escapeshellarg(job_worker_script()) . ' ' . implode(' ', array_map('escapeshellarg', ['sh', $fake, 'w', 'k', 'i', $dir . '/shell.out', 'suggestions', $shellLog])));
+$entry = json_decode(trim((string) @file_get_contents($shellLog)), true);
+check('job processes cap memory arenas', str_contains((string) @file_get_contents($dir . '/shell.out'), 'arenas=2'), true);
+check('a failed job process says why', str_ends_with((string) ($entry['detail'] ?? ''), 'It last said: Out of memory quoted'), true);
+
 job_save('suggestion_job', ['id' => 'x', 'state' => 'done', 'count' => 1, 'message' => 'Fresh']);
 check('phone hears how a search ended', api_search_outcome()['message'], '1 new suggestion found.');
 job_save('suggestion_job', ['id' => 'x', 'state' => 'running', 'started' => time()]);
@@ -369,6 +379,31 @@ job_save('suggestion_job', ['id' => 'x', 'state' => 'running', 'started' => time
 check('no result while searching', api_search_outcome(), null);
 job_save('suggestion_job', []);
 check('undoing twice is harmless', action_run(['type' => 'undo_feedback', 'feedback_id' => $response['id']]), 'That response is no longer there.');
+
+// The read-only debug view
+$view = fn(string $key, string $method = 'GET') => debug_respond($method, $key);
+$debugKey = str_repeat('k1', 24);
+@unlink($dir . '/debug.key');
+check('debug view is off without a key', $view('')[0], 404);
+file_put_contents($dir . '/debug.key', 'short');
+check('debug view ignores a short key', $view('short')[0], 404);
+file_put_contents($dir . '/debug.key', $debugKey . "\n");
+check('debug view is read only', $view($debugKey, 'POST')[0], 405);
+job_save('suggestion_job', ['id' => 'q', 'state' => 'running', 'started' => time() - 9999, 'step' => 'fetching pages', 'step_at' => time() - 9999, 'text' => 'private words']);
+error_record('suggestions', 'Failed for someone@example.com at https://shop.test/x?token=abc123 with sk-ant-abcdefghijkl');
+errors_clear();
+$before = [db()->query('SELECT key, value FROM settings ORDER BY key')->fetchAll(), file_get_contents(error_log_path())];
+[$status, $report] = $view($debugKey);
+$sent = json_encode($report, JSON_UNESCAPED_SLASHES);
+check('debug view answers the right key', $status, 200);
+check('debug view changes nothing', [db()->query('SELECT key, value FROM settings ORDER BY key')->fetchAll(), file_get_contents(error_log_path())], $before);
+check('debug view shows cleared errors', [$report['errors'][0]['cleared'], str_starts_with($report['errors'][0]['detail'], 'Failed for [email]')], [true, true]);
+check('debug view hides private text', array_filter(['someone@', 'abc123', 'sk-ant', 'private words', $debugKey], fn($word) => str_contains($sent, $word)), []);
+check('debug view shows the steps', [$report['jobs']['suggestion_job']['state'], end($report['steps'])['step']], ['running', 'fetching pages']);
+$codes = array_map(fn() => $view('wrong')[0], range(1, 10));
+check('wrong keys are limited', [array_unique($codes), $view($debugKey)[0]], [[401], 429]);
+unlink($dir . '/debug-failures');
+job_save('suggestion_job', []);
 
 // Shortlist says how old its stock information is
 $stockUrl = 'https://stock.test/products/jumper';
