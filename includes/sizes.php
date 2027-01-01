@@ -211,13 +211,13 @@ function sizes_refresh(array $products, int $limit = 20): void
             $targets[origin_of($url) . '/products/' . $handle . '.js'] = $url;
         }
     }
-    foreach (http_get_many(array_keys($targets), 6) as $request => $page) {
+    http_read_many(array_keys($targets), function (array $page, string $request) use ($targets): void {
         $json = $page['ok'] ? json_decode($page['body'], true) : null;
         $sizes = is_array($json) ? sizes_from_shopify($json) : null;
         if ($sizes) {
             db()->prepare('UPDATE products SET sizes_json = ?, stock_checked_at = ? WHERE url = ?')->execute([json_encode($sizes, JSON_UNESCAPED_UNICODE), now_iso(), $targets[$request]]);
         }
-    }
+    }, 6);
 }
 
 /** Drop picks that turn out to be sold out in my size or too dear, and top up from the pool. */

@@ -153,12 +153,7 @@ function style_interpret(?array $profile = null): array
             $checks[$near['url']] = $near['brand'];
         }
     }
-    $verified = [];
-    foreach (http_get_many(array_keys($checks), 6) as $url => $page) {
-        if (shop_page_matches_brand($page, $checks[$url])) {
-            $verified[$url] = true;
-        }
-    }
+    $verified = array_filter(http_read_many(array_keys($checks), fn(array $page, string $url) => shop_page_matches_brand($page, $checks[$url]), 6));
     $style['brand_sites'] = array_filter($style['brand_sites'], fn($url) => isset($verified[$url]));
     foreach ($style['nearby_brands'] as &$near) {
         $near['url'] = shop_known_urls()[mb_strtolower($near['brand'])] ?? (isset($verified[$near['url']]) ? $near['url'] : '');

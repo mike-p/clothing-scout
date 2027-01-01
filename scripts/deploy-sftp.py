@@ -1,12 +1,16 @@
 #!/usr/bin/env python3
-"""Upload the scout to IONOS without replacing the saved database or config."""
+"""Back up the live database, then upload what has changed. Puts the old version back if the site stops loading."""
 
 from __future__ import annotations
 
+import io
+import json
 import os
-import stat
+import sqlite3
 import subprocess
 import sys
+import time
+import urllib.request
 from pathlib import Path
 
 try:
@@ -17,7 +21,6 @@ except ImportError:
 
 ROOT = Path(__file__).resolve().parents[1]
 SKIP_NAMES = {".git", ".DS_Store", "config.php", ".deploy.env", ".local-login", ".production-login", "production-config.php", "scout.sqlite", "scout.sqlite-wal", "scout.sqlite-shm", "scout.sqlite-journal", "cron.log"}
-SKIP_DIRS = {".git"}
 
 
 def load_env() -> dict[str, str]:
@@ -31,11 +34,12 @@ def load_env() -> dict[str, str]:
                 continue
             key, _, value = line.partition("=")
             values.setdefault(key.strip(), value.strip().strip("'\""))
-    for key in ("SFTP_HOST", "SFTP_USER", "SFTP_PORT", "SFTP_PASSWORD", "SFTP_REMOTE_PATH"):
+    for key in ("SFTP_HOST", "SFTP_USER", "SFTP_PORT", "SFTP_PASSWORD", "SFTP_REMOTE_PATH", "SITE_URL"):
         if os.environ.get(key):
             values[key] = os.environ[key]
     values.setdefault("SFTP_PORT", "22")
     values.setdefault("SFTP_REMOTE_PATH", "/clothing-scout")
+    values.setdefault("SITE_URL", "https://mike-p.co.uk/clothing-scout/")
     if values["SFTP_REMOTE_PATH"].strip("/") == "":
         raise SystemExit("Refusing to deploy into the webspace root.")
     return values
@@ -52,18 +56,83 @@ def ensure_dir(sftp: paramiko.SFTPClient, remote: str) -> None:
             sftp.mkdir(current)
 
 
-def upload_tree(sftp: paramiko.SFTPClient, local: Path, remote: str) -> None:
+def local_files() -> dict[str, bytes]:
     # Allowlist only, so config, data and credentials are never uploaded.
-    files = [local / name for name in (".htaccess", "index.php", "cron.php", "robots.txt", "data/.htaccess")]
+    paths = [ROOT / name for name in (".htaccess", "index.php", "cron.php", "robots.txt", "data/.htaccess")]
     for folder in ("includes", "assets"):
-        files += sorted(p for p in (local / folder).iterdir() if p.is_file() and p.name not in SKIP_NAMES)
-    ensure_dir(sftp, remote)
-    for path in files:
-        rel = path.relative_to(local)
-        remote_path = remote.rstrip("/") + "/" + rel.as_posix()
-        ensure_dir(sftp, str(Path(remote_path).parent).replace("\\", "/"))
-        sftp.put(str(path), remote_path)
-        print("uploaded", rel.as_posix())
+        paths += sorted(p for p in (ROOT / folder).iterdir() if p.is_file() and p.name not in SKIP_NAMES)
+    files = {p.relative_to(ROOT).as_posix(): p.read_bytes() for p in paths}
+    # Pages that use new code go last, so they never run ahead of it.
+    return dict(sorted(files.items(), key=lambda item: item[0] in ("index.php", "cron.php")))
+
+
+def read_remote(sftp: paramiko.SFTPClient, path: str) -> bytes | None:
+    try:
+        with sftp.open(path) as handle:
+            return handle.read()
+    except FileNotFoundError:
+        return None
+
+
+def backup_database(sftp: paramiko.SFTPClient, remote: str) -> None:
+    """Copy the live database to data/ on this computer and check the copy is sound."""
+    target = ROOT / "data" / f"live-backup-{time.strftime('%Y-%m-%d-%H%M%S')}.sqlite"
+    found = False
+    for suffix in ("", "-wal", "-shm"):
+        part = Path(str(target) + suffix)
+        try:
+            sftp.get(f"{remote}/data/scout.sqlite{suffix}", str(part))
+            part.chmod(0o600)
+            found = True
+        except FileNotFoundError:
+            part.unlink(missing_ok=True)
+    if not found:
+        print("No live database yet, so there is nothing to back up.")
+        return
+    db = sqlite3.connect(target)
+    try:
+        if db.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
+            raise SystemExit("The backup is damaged, so nothing was deployed.")
+        row = db.execute("SELECT value FROM settings WHERE key = 'suggestion_job'").fetchone()
+        job = json.loads(row[0]) if row else {}
+    finally:
+        db.close()
+    print("Backed up the live database to", target.relative_to(ROOT))
+    if isinstance(job, dict) and job.get("state") in ("queued", "running") and time.time() - job.get("started", 0) < 300:
+        raise SystemExit("A search is running on the live site, so nothing was deployed. Try again in a few minutes.")
+
+
+def put_files(sftp: paramiko.SFTPClient, remote: str, files: dict[str, bytes | None]) -> None:
+    """Upload everything beside the live files first, then swap it in. None removes a file."""
+    for name, content in files.items():
+        if content is not None:
+            ensure_dir(sftp, str(Path(f"{remote}/{name}").parent))
+            sftp.putfo(io.BytesIO(content), f"{remote}/{name}.new")
+            try:
+                mode = sftp.stat(f"{remote}/{name}").st_mode & 0o777
+            except FileNotFoundError:
+                mode = 0o644
+            sftp.chmod(f"{remote}/{name}.new", mode)
+    for name, content in files.items():
+        if content is not None:
+            sftp.posix_rename(f"{remote}/{name}.new", f"{remote}/{name}")
+    for name, content in files.items():
+        if content is None:
+            try:
+                sftp.remove(f"{remote}/{name}")
+            except FileNotFoundError:
+                pass
+
+
+def site_problem(url: str) -> str:
+    """Load the login page, which runs all the scout's code and opens the database."""
+    try:
+        request = urllib.request.Request(url + "?page=login", headers={"User-Agent": "Mozilla/5.0"})
+        with urllib.request.urlopen(request, timeout=20) as reply:
+            body = reply.read().decode("utf-8", "replace")
+    except Exception as error:  # noqa: BLE001
+        return str(error)
+    return "" if "Password" in body and "atal error" not in body else "the login page did not look right"
 
 
 def main() -> int:
@@ -77,24 +146,49 @@ def main() -> int:
         print("Checks failed, so nothing was deployed.", file=sys.stderr)
         return 1
 
-    transport = paramiko.Transport((env["SFTP_HOST"], int(env.get("SFTP_PORT", "22"))))
-    transport.connect(username=env["SFTP_USER"], password=env["SFTP_PASSWORD"])
-    sftp = paramiko.SFTPClient.from_transport(transport)
-    assert sftp is not None
-
-    remote = env["SFTP_REMOTE_PATH"]
-    upload_tree(sftp, ROOT, remote)
-
-    # Keep an existing remote config and database. Create data/ if needed.
-    ensure_dir(sftp, remote.rstrip("/") + "/data")
+    transport = paramiko.Transport((env["SFTP_HOST"], int(env["SFTP_PORT"])))
     try:
-        sftp.stat(remote.rstrip("/") + "/data/.htaccess")
-    except FileNotFoundError:
-        sftp.put(str(ROOT / "data" / ".htaccess"), remote.rstrip("/") + "/data/.htaccess")
+        transport.connect(username=env["SFTP_USER"], password=env["SFTP_PASSWORD"])
+        sftp = paramiko.SFTPClient.from_transport(transport)
+        assert sftp is not None
+        return deploy(sftp, env["SFTP_REMOTE_PATH"].rstrip("/"), env["SITE_URL"], "--dry-run" in sys.argv)
+    finally:
+        transport.close()
 
-    sftp.close()
-    transport.close()
-    print("Deploy finished. Existing config.php and database were left in place.")
+
+def deploy(sftp: paramiko.SFTPClient, remote: str, url: str, dry_run: bool) -> int:
+    files = local_files()
+    before = {name: read_remote(sftp, f"{remote}/{name}") for name in files}
+    changes: dict[str, bytes | None] = {name: content for name, content in files.items() if before[name] != content}
+    # Code that no longer exists here should not linger on the site.
+    try:
+        live_code = sftp.listdir(f"{remote}/includes")
+    except FileNotFoundError:
+        live_code = []
+    for name in sorted(live_code):
+        if name.endswith(".php") and f"includes/{name}" not in files:
+            before[f"includes/{name}"] = read_remote(sftp, f"{remote}/includes/{name}")
+            changes[f"includes/{name}"] = None
+    for name, content in changes.items():
+        print("remove" if content is None else "upload", name)
+    if not changes:
+        print("The live site already matches. Nothing to deploy.")
+        return 0
+    if dry_run:
+        print("Dry run, so nothing was changed.")
+        return 0
+
+    backup_database(sftp, remote)
+    try:
+        put_files(sftp, remote, changes)
+        problem = site_problem(url)
+    except Exception as error:  # noqa: BLE001
+        problem = str(error)
+    if problem:
+        put_files(sftp, remote, {name: before[name] for name in reversed(list(changes))})
+        print(f"Put the old version back, because {problem}. The database was not touched.", file=sys.stderr)
+        return 1
+    print("Deploy finished and the site loads. config.php and the database were left in place.")
     return 0
 
 

@@ -105,12 +105,10 @@ function shop_resolve_url(string $brand): ?string
     }
 
     $candidates = ["https://www.{$slug}.com", "https://{$slug}.com", "https://www.{$slug}.co.uk", "https://{$slug}.co.uk"];
-    $probes = http_get_many($candidates, 8);
-    foreach ($candidates as $candidate) {
-        $probe = $probes[$candidate] ?? null;
-        if ($probe && $probe['ok'] && strlen($probe['body']) > 400 && shop_page_matches_brand($probe, $brand)) {
-            return origin_of($probe['url']) ?: $candidate;
-        }
+    $matches = http_read_many($candidates, fn(array $page, string $candidate) => $page['ok'] && strlen($page['body']) > 400 && shop_page_matches_brand($page, $brand)
+        ? (origin_of($page['url']) ?: $candidate) : null);
+    foreach (array_filter($matches) as $match) {
+        return $match;
     }
 
     if (claude_available()) {

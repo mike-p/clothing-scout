@@ -299,31 +299,31 @@ check('phone gets the shop groups', array_column($extras['shops'], 'key'), array
 check('phone gets every brand', count($extras['brands']), count(brands_all()));
 check('phone gets the errors', count($extras['errors']), count(errors_recent()));
 check('phone reply can be sent', json_encode($extras) !== false, true);
-api_run_action(['type' => 'never_brand', 'brand' => 'Hidden Label']);
+action_run(['type' => 'never_brand', 'brand' => 'Hidden Label']);
 check('phone can hide a brand', brand_is_blocked('Hidden Label'), true);
-api_run_action(['type' => 'allow_brand', 'brand' => 'Hidden Label']);
+action_run(['type' => 'allow_brand', 'brand' => 'Hidden Label']);
 check('phone can show it again', brand_is_blocked('Hidden Label'), false);
 db()->exec("INSERT INTO suggestions(url, title, brand, reason, status, created_at) VALUES('https://phone.test/products/a', 'Phone Shirt', 'Folk', 'Because', 'pending', '')");
 $phoneId = (int) db()->lastInsertId();
-api_run_action(['type' => 'decide', 'suggestion_id' => $phoneId, 'decision' => 'good']);
+action_run(['type' => 'decide', 'suggestion_id' => $phoneId, 'decision' => 'good']);
 $response = feedback_all()[0];
-api_run_action(['type' => 'correct_feedback', 'feedback_id' => $response['id'], 'decision' => 'yes']);
+action_run(['type' => 'correct_feedback', 'feedback_id' => $response['id'], 'decision' => 'yes']);
 check('phone can correct a response', [feedback_find((int) $response['id'])['decision'], suggestions_liked()[0]['id'] ?? null], ['yes', $phoneId]);
-api_run_action(['type' => 'undo_feedback', 'feedback_id' => $response['id']]);
+action_run(['type' => 'undo_feedback', 'feedback_id' => $response['id']]);
 check('phone can undo a response', [feedback_find((int) $response['id']), array_column(suggestions_pending(), 'id')], [null, [$phoneId]]);
-suggestion_job_save(['id' => 'x', 'state' => 'done', 'count' => 1, 'message' => 'Fresh']);
+job_save('suggestion_job', ['id' => 'x', 'state' => 'done', 'count' => 1, 'message' => 'Fresh']);
 check('phone hears how a search ended', api_search_outcome()['message'], '1 new suggestion found.');
-suggestion_job_save(['id' => 'x', 'state' => 'running', 'started' => time()]);
-suggestion_job_step('opening product pages', 'x');
+job_save('suggestion_job', ['id' => 'x', 'state' => 'running', 'started' => time()]);
+job_step('opening product pages', ['suggestion_job', 'x']);
 check('a search notes its step', suggestion_job()['step'], 'opening product pages');
 check('a busy search is left alone', suggestion_job_active(), true);
-suggestion_job_save(['step_at' => time() - 151] + suggestion_job());
+job_save('suggestion_job', ['step_at' => time() - 151] + suggestion_job());
 check('a quiet search is stopped', suggestion_job()['state'], 'failed');
 check('the log names the step', str_contains(errors_recent()[0]['detail'], 'opening product pages'), true);
-suggestion_job_save(['id' => 'x', 'state' => 'running', 'started' => time()]);
+job_save('suggestion_job', ['id' => 'x', 'state' => 'running', 'started' => time()]);
 check('no result while searching', api_search_outcome(), null);
-suggestion_job_save([]);
-check('undoing twice is harmless', api_run_action(['type' => 'undo_feedback', 'feedback_id' => $response['id']]), 'That response is no longer there.');
+job_save('suggestion_job', []);
+check('undoing twice is harmless', action_run(['type' => 'undo_feedback', 'feedback_id' => $response['id']]), 'That response is no longer there.');
 
 // Shortlist says how old its stock information is
 $stockUrl = 'https://stock.test/products/jumper';
@@ -355,7 +355,44 @@ check('missing photo stays empty', photo_link(null), '');
 
 // The live server stops requests that open too many pages at once
 check('few pages are opened at once', HTTP_AT_ONCE <= 8, true);
-check('blocked addresses are still skipped in groups', http_get_many(array_map(fn($i) => "http://127.0.0.1/{$i}", range(1, 20))), []);
+$turns = http_read_many(array_map(fn($i) => "http://127.0.0.1/{$i}", range(1, 20)), fn($page) => $page['ok'] || $page['body'] !== '' ? 'opened' : $page['status']);
+check('blocked addresses are never opened, and each gets a turn', [count($turns), array_unique(array_values($turns))], [20, [0]]);
+check('reading stops at the deadline', http_read_many(['http://127.0.0.1/1'], fn($page) => 1, 8, microtime(true) - 1), []);
+$direct = array_filter(glob(dirname(__DIR__) . '/includes/*.php'), fn($file) => basename($file) !== 'http.php' && preg_match('/curl_(multi_)?init|http_get_group/', (string) file_get_contents($file)));
+check('pages are only opened through http.php', array_map('basename', array_values($direct)), []);
+
+// The website and app share one set of actions, rules and background jobs
+$say = function (array $action): string {
+    try {
+        return action_run($action);
+    } catch (InvalidArgumentException $e) {
+        return $e->getMessage();
+    }
+};
+check('unknown action is refused', $say(['type' => 'nonsense']), 'Unknown action.');
+check('unknown decision is refused', $say(['type' => 'decide', 'decision' => 'maybe']), 'Unknown decision.');
+check('answering twice says so', $say(['type' => 'decide', 'decision' => 'yes', 'suggestion_id' => 999999]), 'That item had already been answered.');
+check('empty note is refused', $say(['type' => 'note', 'note' => ' ']), 'Write a note first.');
+$mine = ['title' => 'Mens Jumper', 'brand' => 'Folk', 'price' => 50.0, 'available' => true];
+check('suitable item can be bought', catalog_could_buy($mine), true);
+check('sold out item suits but cannot be bought', [catalog_suits_me(['available' => false] + $mine), catalog_could_buy(['available' => false] + $mine)], [true, false]);
+check('dear item suits but cannot be bought', [catalog_suits_me(['price' => 5000.0] + $mine), catalog_could_buy(['price' => 5000.0] + $mine)], [true, false]);
+action_run(['type' => 'never_brand', 'brand' => 'Folk']);
+check('hidden brand does not suit', catalog_suits_me($mine), false);
+action_run(['type' => 'allow_brand', 'brand' => 'Folk']);
+foreach (array_keys(JOBS) as $key) {
+    job_save($key, []);
+    $id = job_queue($key);
+    check("{$key} queues once", [is_string($id), job_queue($key)], [true, null]);
+    job_run($key, 'someone-else', fn() => ['state' => 'done']);
+    check("{$key} ignores another id", job_get($key)['state'], 'queued');
+    job_run($key, $id, fn() => throw new RuntimeException('broken'));
+    check("{$key} failure is logged", [job_get($key)['state'], str_contains(errors_recent()[0]['detail'], 'broken')], ['failed', true]);
+    $id = job_queue($key);
+    job_run($key, $id, fn() => ['state' => 'done']);
+    check("{$key} finishes", job_get($key)['state'], 'done');
+    job_save($key, []);
+}
 
 echo $failures ? "{$failures} of {$count} checks failed\n" : "All {$count} checks passed\n";
 exit($failures ? 1 : 0);

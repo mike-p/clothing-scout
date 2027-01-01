@@ -76,12 +76,20 @@ function discover_status_text(int $status): string
 /** Keep places whose address belongs to the named shop. The rest are recorded, and retried if the problem may pass. */
 function discover_verify(array $places): array
 {
-    $pages = http_get_many(array_column($places, 'url'), 6);
+    $names = [];
+    foreach ($places as $place) {
+        $names[$place['url']][] = $place['brand'];
+    }
+    // This also accepts a real shop that refuses automated visits, when its address matches its name.
+    $pages = http_read_many(array_keys($names), fn(array $page, string $url) => [
+        'ok' => $page['ok'],
+        'status' => $page['status'],
+        'brands' => array_filter($names[$url], fn($brand) => shop_page_matches_brand($page, $brand)),
+    ], 6);
     $verified = [];
     foreach ($places as $place) {
-        $page = $pages[$place['url']] ?? ['ok' => false, 'status' => 0, 'url' => $place['url'], 'body' => ''];
-        // This also accepts a real shop that refuses automated visits, when its address matches its name.
-        if (shop_page_matches_brand($page, $place['brand'])) {
+        $page = $pages[$place['url']];
+        if (in_array($place['brand'], $page['brands'], true)) {
             $verified[] = $place;
             continue;
         }
@@ -226,8 +234,7 @@ function discover_nearby_brands(int $count = 4): int
             if ($multi && ($perBrand[$brand] ?? 0) >= 4) {
                 continue;
             }
-            if ($row['price'] === null || $row['available'] === false || !price_fits($row)
-                || !catalog_fits_department($row) || brand_is_blocked((string) $row['brand'])) {
+            if ($row['price'] === null || !catalog_could_buy($row)) {
                 continue;
             }
             $perBrand[$brand] = ($perBrand[$brand] ?? 0) + 1;
@@ -239,18 +246,18 @@ function discover_nearby_brands(int $count = 4): int
         $keptBy[$from] += $kept;
     };
     $html = [];
-    foreach (http_get_many(array_keys($feeds), 8) as $feed => $page) {
+    http_read_many(array_keys($feeds), function (array $page, string $feed) use ($feeds, $picked, $store, &$html, &$found): void {
         $url = $feeds[$feed];
         $json = $page['ok'] ? json_decode($page['body'], true) : null;
         if (!is_array($json['products'] ?? null) || !$json['products']) {
             $html[$url . '/'] = $picked[$url];
-            continue;
+            return;
         }
         $currency = catalog_shopify_currency($url);
         if ($currency !== scout_config()['currency']) {
             discover_finish($picked[$url], 'Prices are in ' . $currency, false);
             unset($found[$url]);
-            continue;
+            return;
         }
         $rows = [];
         foreach ($json['products'] as $item) {
@@ -260,16 +267,14 @@ function discover_nearby_brands(int $count = 4): int
             }
         }
         $store($url, catalog_mark_retailer($rows));
-    }
-    $homes = http_get_many(array_keys($html), 8);
-    foreach ($html as $url => $name) {
+    });
+    http_read_many(array_keys($html), function (array $page, string $url) use ($html, $store, &$problem): void {
         $from = rtrim($url, '/');
-        $page = $homes[$url] ?? ['ok' => false, 'status' => 0];
         if (!$page['ok']) {
             $problem[$from] = (int) $page['status'];
-            continue;
+            return;
         }
-        $shop = ['url' => $url, 'name' => $name];
+        $shop = ['url' => $url, 'name' => $html[$url]];
         $rows = array_filter(catalog_products_from_listing($shop, $page['url'], $page['body']), fn($r) => $r['price'] !== null);
         if (count($rows) < 6) {
             $more = catalog_browse_link($page['body']);
@@ -284,7 +289,7 @@ function discover_nearby_brands(int $count = 4): int
             }
         }
         $store($from, $rows);
-    }
+    });
     foreach ($found as $url => $count) {
         if ($keptBy[$url] > 0) {
             discover_finish($picked[$url], $keptBy[$url] . ' items saved', false);
@@ -322,29 +327,24 @@ function discover_from_search_pages(array $sources, int $pages = 3): int
             break;
         }
     }
-    $saved = 0;
-    foreach (http_get_many($urls, 8) as $url => $page) {
-        if (!$page['ok']) {
-            continue;
-        }
-        $name = catalog_meta($page['body'], 'og:site_name');
+    return array_sum(http_read_many($urls, function (array $page): int {
+        $name = $page['ok'] ? catalog_meta($page['body'], 'og:site_name') : '';
         if ($name === '') {
-            continue;
+            return 0;
         }
         $kept = 0;
         foreach (catalog_products_from_listing(['url' => $page['url'], 'name' => $name], $page['url'], $page['body']) as $row) {
             if ($kept >= 12) {
                 break;
             }
-            if ($row['price'] === null || $row['image_url'] === '' || !catalog_fits_department($row) || brand_is_blocked((string) $row['brand'])) {
+            if ($row['price'] === null || $row['image_url'] === '' || !catalog_could_buy($row)) {
                 continue;
             }
             catalog_upsert_product(null, ['source' => 'nearby'] + $row);
             $kept++;
         }
-        $saved += $kept;
-    }
-    return $saved;
+        return $kept;
+    }));
 }
 
 function discover_item_shape(): string
@@ -416,7 +416,7 @@ function discover_accept(array $items, array $sources, int $limit = 8): array
         ];
     }
 
-    $pages = http_get_many(array_column($accepted, 'url'), 8);
+    $pages = catalog_read_products(array_column($accepted, 'url'));
 
     // When a product page is unavailable, look for the same item on the shop's homepage.
     $homes = [];
@@ -428,13 +428,14 @@ function discover_accept(array $items, array $sources, int $limit = 8): array
     }
     $listKey = fn(string $url) => preg_replace('/^www\./', '', strtolower((string) parse_url($url, PHP_URL_HOST))) . '|' . listing_product_key($url);
     $listed = [];
-    foreach (http_get_many(array_slice(array_keys($homes), 0, 4), 6) as $home => $page) {
-        if ($page['ok']) {
-            foreach (catalog_products_from_listing(['url' => $home, 'name' => ''], $page['url'], $page['body']) as $row) {
+    $readListings = function (array $urls) use (&$listed, $listKey): void {
+        http_read_many(array_slice($urls, 0, 4), function (array $page, string $url) use (&$listed, $listKey): void {
+            foreach ($page['ok'] ? catalog_products_from_listing(['url' => $url, 'name' => ''], $page['url'], $page['body']) : [] as $row) {
                 $listed[$listKey($row['url'])] = $row;
             }
-        }
-    }
+        }, 6);
+    };
+    $readListings(array_keys($homes));
 
     // Shopify search pages often stay readable when product pages are rate limited.
     $searches = [];
@@ -444,13 +445,7 @@ function discover_accept(array $items, array $sources, int $limit = 8): array
             $searches[] = origin_of($item['url']) . '/search?type=product&q=' . rawurlencode($item['title']);
         }
     }
-    foreach (http_get_many(array_slice($searches, 0, 4), 6) as $search => $page) {
-        if ($page['ok']) {
-            foreach (catalog_products_from_listing(['url' => $search, 'name' => ''], $page['url'], $page['body']) as $row) {
-                $listed[$listKey($row['url'])] = $row;
-            }
-        }
-    }
+    $readListings($searches);
 
     $out = [];
     foreach ($accepted as $key => $item) {
@@ -469,7 +464,7 @@ function discover_accept(array $items, array $sources, int $limit = 8): array
             continue;
         }
         if ($page && $page['ok']) {
-            $parsed = catalog_parse_product_html($page['url'], $page['body']);
+            $parsed = $page['parsed'];
             // A redirect to a category page usually means the product is gone.
             if (url_key($page['url']) !== url_key($item['url']) && empty($parsed['structured'])) {
                 continue;
@@ -498,7 +493,7 @@ function discover_accept(array $items, array $sources, int $limit = 8): array
             continue;
         }
         $item = catalog_confirm_hat($item);
-        if (!catalog_fits_department($item) || !price_fits($item)) {
+        if (!catalog_could_buy($item)) {
             continue;
         }
         $item['id'] = catalog_upsert_product(null, $item);

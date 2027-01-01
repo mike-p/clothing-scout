@@ -11,3 +11,4 @@ data/errors.log*
 .deploy.env
 .DS_Store
 __pycache__/
+xcuserdata/

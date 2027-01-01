@@ -58,118 +58,55 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         scout_redirect('suggestions');
     }
 
-    if ($action === 'add_note') {
-        $learned = note_add((string) ($_POST['note'] ?? ''));
-        $saved = $page === 'profile' && $learned !== '' && claude_available() && setting_get('last_claude_error', '') === '' ? 'Profile updated.' : 'Note saved.';
-        flash_set($learned === null ? 'Write a note first.' : ($saved . ($learned !== '' ? ' ' . $learned : '')));
-        scout_redirect($page === 'profile' ? 'profile' : 'suggestions');
-    }
-
-    if ($action === 'delete_note') {
-        if (note_delete((int) ($_POST['note_id'] ?? 0))) {
-            flash_set('Update undone.');
+    // Everything else is shared with the app. Here it only needs a page to go back to.
+    $back = [
+        'add_note' => $page === 'profile' ? 'profile' : 'suggestions',
+        'delete_note' => 'profile',
+        'generate' => 'suggestions',
+        'decide' => $page === 'sales' ? 'sales' : 'suggestions',
+        'undo_feedback' => 'feedback',
+        'correct_feedback' => 'feedback',
+        'review_feedback' => 'feedback',
+        'tweak' => 'feedback',
+        'unlike' => 'liked',
+        'never_brand' => 'profile',
+        'allow_brand' => 'profile',
+        'check_prices' => 'liked',
+        'save_alert' => 'liked',
+        'check_shops' => 'sales',
+    ][$action] ?? null;
+    if ($back !== null) {
+        $fields = ['type' => $action === 'add_note' ? 'note' : $action, 'apply' => ($_POST['choice'] ?? '') === 'apply', 'email' => $_POST['alert_email'] ?? ''] + $_POST;
+        $answered = false;
+        try {
+            $message = action_run($fields, function () use ($back, &$answered): void {
+                $answered = true;
+                // Answer the browser, then keep working here.
+                ignore_user_abort(true);
+                session_write_close();
+                while (ob_get_level() > 0) {
+                    ob_end_clean();
+                }
+                header('Location: ' . scout_url($back), true, 303);
+                header('Content-Length: 0');
+                header('Connection: close');
+                if (function_exists('fastcgi_finish_request')) {
+                    fastcgi_finish_request();
+                } else {
+                    flush();
+                }
+            });
+        } catch (InvalidArgumentException) {
+            $message = 'That could not be done.';
         }
-        scout_redirect('profile');
-    }
-
-    if ($action === 'generate') {
-        $jobId = suggestion_job_queue(!empty($_POST['wide']));
-        if ($jobId === null || suggestion_job_spawn($jobId)) {
-            scout_redirect('suggestions');
+        if ($answered) {
+            exit;
         }
-        // No separate process available: answer the browser, then keep working here.
-        ignore_user_abort(true);
-        session_write_close();
-        while (ob_get_level() > 0) {
-            ob_end_clean();
+        // The page itself shows that a search is under way.
+        if ($action !== 'generate') {
+            flash_set($message);
         }
-        header('Location: ' . scout_url('suggestions'), true, 303);
-        header('Content-Length: 0');
-        header('Connection: close');
-        if (function_exists('fastcgi_finish_request')) {
-            fastcgi_finish_request();
-        } else {
-            flush();
-        }
-        suggestion_job_run($jobId);
-        exit;
-    }
-
-    if ($action === 'decide') {
-        $decision = (string) ($_POST['decision'] ?? '');
-        $reason = trim((string) ($_POST['reason'] ?? ''));
-        if (in_array($decision, ['yes', 'good', 'no'], true)) {
-            $reason = $decision === 'no' ? $reason : '';
-            $learned = isset($_POST['product_id'])
-                ? product_decide((int) $_POST['product_id'], $decision, $reason)
-                : suggestion_decide((int) ($_POST['suggestion_id'] ?? 0), $decision, $reason);
-            if ($learned !== null) {
-                flash_set(match ($decision) {
-                    'yes' => 'Saved to your Shortlist.',
-                    'good' => 'Noted as a good pick.',
-                    default => 'Noted that it is not for you.' . ($learned !== '' ? ' Learned: ' . $learned
-                        : ($reason !== '' ? ' I could not work out what to learn from that reason. You can correct it on the Feedback page.' : '')),
-                });
-                tweaks_maybe_review();
-            }
-        }
-        scout_redirect($page === 'sales' ? 'sales' : 'suggestions');
-    }
-
-    if ($action === 'undo_feedback') {
-        flash_set(feedback_undo((int) ($_POST['feedback_id'] ?? 0)) ? 'Response undone.' : 'That response is no longer there.');
-        scout_redirect('feedback');
-    }
-
-    if ($action === 'correct_feedback') {
-        @set_time_limit(90);
-        $learned = feedback_correct((int) ($_POST['feedback_id'] ?? 0), (string) ($_POST['decision'] ?? ''), (string) ($_POST['reason'] ?? ''));
-        flash_set($learned === null ? 'That response could not be changed.' : 'Response updated.' . ($learned !== '' ? ' Learned: ' . $learned : ''));
-        scout_redirect('feedback');
-    }
-
-    if ($action === 'review_feedback') {
-        tweaks_maybe_review(true);
-        scout_redirect('feedback');
-    }
-
-    if ($action === 'tweak') {
-        flash_set(tweak_decide((int) ($_POST['tweak_id'] ?? 0), ($_POST['choice'] ?? '') === 'apply'));
-        scout_redirect('feedback');
-    }
-
-    if ($action === 'unlike') {
-        suggestion_unlike((int) ($_POST['suggestion_id'] ?? 0));
-        flash_set('Removed from your Shortlist.');
-        scout_redirect('liked');
-    }
-
-    if ($action === 'never_brand') {
-        brand_never_show((string) ($_POST['brand'] ?? ''));
-        flash_set('That brand will stay hidden.');
-        scout_redirect('profile');
-    }
-
-    if ($action === 'allow_brand') {
-        brand_allow((string) ($_POST['brand'] ?? ''));
-        flash_set('That brand can appear again.');
-        scout_redirect('profile');
-    }
-
-    if ($action === 'check_prices') {
-        @set_time_limit(90);
-        flash_set(watch_prices_now());
-        scout_redirect('liked');
-    }
-
-    if ($action === 'save_alert') {
-        flash_set(alert_save((string) ($_POST['alert_email'] ?? '')));
-        scout_redirect('liked');
-    }
-
-    if ($action === 'check_shops') {
-        flash_set(watch_shops_now());
-        scout_redirect('sales');
+        scout_redirect($back);
     }
 }
 

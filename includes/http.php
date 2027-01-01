@@ -65,15 +65,29 @@ function http_get_handle(string $url, int $timeout): CurlHandle
 /** Most pages to open at once. The live server stops a request that opens many more. */
 const HTTP_AT_ONCE = 8;
 
-function http_get_many(array $urls, int $timeout = 10): array
+/**
+ * The one way to read a batch of pages. Opens a few at a time and hands each to $read($page, $url),
+ * keeping only what it returns, so full pages are never piled up in memory.
+ * Every address gets a turn, as a failed page if it could not be opened, unless $deadline (from microtime) passes first.
+ */
+function http_read_many(array $urls, callable $read, int $timeout = 8, ?float $deadline = null): array
 {
     $out = [];
     foreach (array_chunk(array_values(array_unique($urls)), HTTP_AT_ONCE) as $group) {
-        $out += http_get_group($group, $timeout);
+        if ($deadline !== null && microtime(true) > $deadline) {
+            break;
+        }
+        $pages = http_get_group($group, $timeout);
+        foreach ($group as $url) {
+            $page = $pages[$url] ?? ['ok' => false, 'status' => 0, 'url' => $url, 'body' => ''];
+            unset($pages[$url]);
+            $out[$url] = $read($page, $url);
+        }
     }
     return $out;
 }
 
+/** Opens every address it is given at once. Only http_read_many should call this. */
 function http_get_group(array $urls, int $timeout): array
 {
     $multi = curl_multi_init();

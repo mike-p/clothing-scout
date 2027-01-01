@@ -50,8 +50,8 @@ function error_source(): string
     if ($script === 'cron.php') {
         return 'weekly check';
     }
-    if ($script === 'suggestion-worker.php') {
-        return str_starts_with((string) ($_SERVER['argv'][1] ?? ''), 'tweaks:') ? 'feedback review' : 'suggestions';
+    if ($script === 'job-worker.php') {
+        return JOBS[$_SERVER['argv'][1] ?? '']['name'] ?? 'background job';
     }
     if (PHP_SAPI === 'cli') {
         return $script;

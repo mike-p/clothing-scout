@@ -2,9 +2,13 @@
 
 declare(strict_types=1);
 
-const SUGGESTION_JOB_TIMEOUT = 300;
-/** No single step should take this long, so a search that has gone quiet has stopped. */
-const SUGGESTION_JOB_QUIET = 150;
+/** Background jobs: how each is named in the error log, how long it may take in all, and what to say if it stops. */
+const JOBS = [
+    'suggestion_job' => ['name' => 'suggestions', 'timeout' => 300, 'stalled' => 'The last search took too long and stopped. Try again.', 'crashed' => 'The search stopped unexpectedly. Try again.'],
+    'tweak_job' => ['name' => 'feedback review', 'timeout' => 180, 'stalled' => '', 'crashed' => ''],
+];
+/** No single step should take this long, so a job that has gone quiet has stopped. */
+const JOB_QUIET = 150;
 
 /** Record a failure that was handled, with the path to it when there is one. */
 function job_log_failure(string $job, string $detail, ?Throwable $e = null): void
@@ -23,115 +27,133 @@ function job_fatal_detail(): string
     return $error ? $error['message'] . ' in ' . basename($error['file']) . ':' . $error['line'] : 'Stopped without an error message.';
 }
 
-function suggestion_job(): array
+/** The latest job of this kind. One that has run too long or gone quiet is marked as failed. */
+function job_get(string $key): array
 {
-    $job = json_decode((string) setting_get('suggestion_job', '{}'), true);
+    $job = json_decode((string) setting_get($key, '{}'), true);
     $job = is_array($job) ? $job : [];
-    if (in_array($job['state'] ?? '', ['queued', 'running'], true) && (time() - (int) ($job['started'] ?? 0) > SUGGESTION_JOB_TIMEOUT
-        || (!empty($job['step_at']) && time() - (int) $job['step_at'] > SUGGESTION_JOB_QUIET))) {
+    if (job_is_active($job) && (time() - (int) ($job['started'] ?? 0) > JOBS[$key]['timeout']
+        || (!empty($job['step_at']) && time() - (int) $job['step_at'] > JOB_QUIET))) {
         $step = !empty($job['step']) ? ' Last step: ' . $job['step'] . ' at ' . gmdate('H:i:s', (int) $job['step_at']) . ' UTC, using ' . ($job['memory'] ?? 0) . ' MB.' : '';
-        job_log_failure('suggestions', 'Stopped without finishing while ' . $job['state'] . '.' . $step);
-        $job['state'] = 'failed';
-        $job['message'] = 'The last search took too long and stopped. Try again.';
-        suggestion_job_save($job);
+        job_log_failure(JOBS[$key]['name'], 'Stopped without finishing while ' . $job['state'] . '.' . $step);
+        $job = ['state' => 'failed', 'message' => JOBS[$key]['stalled']] + $job;
+        job_save($key, $job);
     }
     return $job;
 }
 
-function suggestion_job_save(array $job): void
+function job_save(string $key, array $job): void
 {
-    setting_set('suggestion_job', json_encode($job));
+    setting_set($key, json_encode($job));
 }
 
-/** Note what the search in this process is doing, so one that dies can be traced. Does nothing elsewhere. */
-function suggestion_job_step(string $step, ?string $start = null): void
+function job_is_active(array $job): bool
 {
-    static $id = '';
-    if ($start !== null) {
-        $id = $start;
-    }
-    if ($id === '') {
-        return;
-    }
-    $job = suggestion_job();
-    if (($job['id'] ?? '') === $id && ($job['state'] ?? '') === 'running') {
-        suggestion_job_save(['step' => $step, 'step_at' => time(), 'memory' => (int) round(memory_get_peak_usage(true) / 1048576)] + $job);
-    }
-}
-
-function suggestion_job_active(?array $job = null): bool
-{
-    $job ??= suggestion_job();
     return in_array($job['state'] ?? '', ['queued', 'running'], true);
 }
 
-/** Queue a background search. Returns false when one is already under way. */
-function suggestion_job_queue(bool $wide): ?string
+/** Make a change to a job that two requests could attempt at once. */
+function job_locked(callable $change): mixed
 {
-    suggestions_new_count();
     $pdo = db();
     $pdo->exec('BEGIN IMMEDIATE');
     try {
-        if (suggestion_job_active()) {
-            $pdo->exec('COMMIT');
-            return null;
-        }
-        $id = bin2hex(random_bytes(8));
-        suggestion_job_save(['id' => $id, 'state' => 'queued', 'wide' => $wide, 'started' => time()]);
+        $result = $change();
         $pdo->exec('COMMIT');
-        return $id;
+        return $result;
     } catch (Throwable $e) {
         $pdo->exec('ROLLBACK');
         throw $e;
     }
 }
 
-function suggestion_job_claim(string $id): ?array
+/** Returns the new job's id, or null when one is already under way. */
+function job_queue(string $key, array $details = []): ?string
 {
-    $pdo = db();
-    $pdo->exec('BEGIN IMMEDIATE');
-    try {
-        $job = suggestion_job();
+    return job_locked(function () use ($key, $details): ?string {
+        if (job_is_active(job_get($key))) {
+            return null;
+        }
+        $id = bin2hex(random_bytes(8));
+        job_save($key, ['id' => $id, 'state' => 'queued', 'started' => time()] + $details);
+        return $id;
+    });
+}
+
+/** Run a queued job here. $work gets the job and returns what to record, including its final state. */
+function job_run(string $key, string $id, callable $work): void
+{
+    $job = job_locked(function () use ($key, $id): ?array {
+        $job = job_get($key);
         if (($job['id'] ?? '') !== $id || ($job['state'] ?? '') !== 'queued') {
-            $pdo->exec('COMMIT');
             return null;
         }
         $job['state'] = 'running';
-        suggestion_job_save($job);
-        $pdo->exec('COMMIT');
+        job_save($key, $job);
         return $job;
-    } catch (Throwable $e) {
-        $pdo->exec('ROLLBACK');
-        throw $e;
+    });
+    if ($job === null) {
+        return;
     }
+    register_shutdown_function(function () use ($key, $id): void {
+        $current = job_get($key);
+        if (($current['id'] ?? '') === $id && ($current['state'] ?? '') === 'running') {
+            job_log_failure(JOBS[$key]['name'], job_fatal_detail());
+            job_save($key, ['state' => 'failed', 'message' => JOBS[$key]['crashed']] + $current);
+        }
+    });
+    try {
+        job_step('starting', [$key, $id]);
+        $result = $work($job);
+    } catch (Throwable $e) {
+        job_log_failure(JOBS[$key]['name'], job_error_detail($e), $e);
+        $result = ['state' => 'failed', 'message' => JOBS[$key]['crashed']];
+    }
+    job_save($key, $result + ['finished' => time()] + $job);
+}
+
+/** Note what the job in this process is doing, so one that dies can be traced. Does nothing elsewhere. */
+function job_step(string $step, ?array $start = null): void
+{
+    static $current = null;
+    $current = $start ?? $current;
+    if ($current === null) {
+        return;
+    }
+    [$key, $id] = $current;
+    $job = job_get($key);
+    if (($job['id'] ?? '') === $id && ($job['state'] ?? '') === 'running') {
+        job_save($key, ['step' => $step, 'step_at' => time(), 'memory' => (int) round(memory_get_peak_usage(true) / 1048576)] + $job);
+    }
+}
+
+function suggestion_job(): array
+{
+    return job_get('suggestion_job');
+}
+
+function suggestion_job_active(): bool
+{
+    return job_is_active(suggestion_job());
+}
+
+/** Queue a search. Returns null when one is already under way. */
+function suggestion_job_queue(bool $wide): ?string
+{
+    suggestions_new_count();
+    return job_queue('suggestion_job', ['wide' => $wide]);
 }
 
 function suggestion_job_run(string $id): void
 {
-    $job = suggestion_job_claim($id);
-    if ($job === null) {
-        return;
-    }
-    register_shutdown_function(function () use ($id) {
-        $current = suggestion_job();
-        if (($current['id'] ?? '') === $id && ($current['state'] ?? '') === 'running') {
-            job_log_failure('suggestions', job_fatal_detail());
-            suggestion_job_save(['state' => 'failed', 'message' => 'The search stopped unexpectedly. Try again.'] + $current);
-        }
-    });
-    try {
-        suggestion_job_step('starting', $id);
+    job_run('suggestion_job', $id, function (array $job): array {
         $count = suggestions_generate(6, !empty($job['wide']));
-        $result = [
+        return [
             'state' => 'done',
             'count' => $count,
             'message' => $count ? 'Fresh suggestions are ready.' : 'No new suggestions found. Try adding a brand on your Profile.',
         ];
-    } catch (Throwable $e) {
-        job_log_failure('suggestions', job_error_detail($e), $e);
-        $result = ['state' => 'failed', 'message' => 'The search stopped unexpectedly. Try again.'];
-    }
-    suggestion_job_save($result + ['finished' => time()] + $job);
+    });
 }
 
 /** Hand back the outcome of a finished search once. */
@@ -143,11 +165,11 @@ function suggestion_job_take_message(): string
     }
     $message = (string) $job['message'];
     $job['message'] = '';
-    suggestion_job_save($job);
+    job_save('suggestion_job', $job);
     return $message;
 }
 
-function suggestion_job_cli(): string
+function job_cli(): string
 {
     if (!function_exists('exec') || in_array('exec', array_map('trim', explode(',', (string) ini_get('disable_functions'))), true)) {
         return '';
@@ -163,17 +185,16 @@ function suggestion_job_cli(): string
     return '';
 }
 
-/** Start the search in a separate process. Returns false if it could not be started. */
-function suggestion_job_spawn(string $id): bool
+/** Start a queued job in a separate process. Returns false if it could not be started. */
+function job_spawn(string $key, string $id): bool
 {
-    $php = suggestion_job_cli();
+    $php = job_cli();
     if ($php === '') {
         return false;
     }
-    $command = escapeshellarg($php) . ' ' . escapeshellarg(__DIR__ . '/suggestion-worker.php') . ' ' . escapeshellarg($id);
-    exec('nohup ' . $command . ' > /dev/null 2>&1 < /dev/null &');
+    exec('nohup ' . escapeshellarg($php) . ' ' . escapeshellarg(__DIR__ . '/job-worker.php') . ' ' . escapeshellarg($key) . ' ' . escapeshellarg($id) . ' > /dev/null 2>&1 < /dev/null &');
     for ($i = 0; $i < 30; $i++) {
-        if ((suggestion_job()['state'] ?? '') !== 'queued') {
+        if ((job_get($key)['state'] ?? '') !== 'queued') {
             return true;
         }
         usleep(100000);
@@ -207,7 +228,7 @@ function suggestions_status(): array
 {
     $job = suggestion_job();
     return [
-        'running' => suggestion_job_active($job),
+        'running' => job_is_active($job),
         'new' => suggestions_new_count(),
         'drops' => shortlist_new_drops(),
         'tweaks' => tweaks_open_count(),

@@ -5,7 +5,6 @@ declare(strict_types=1);
 const FEEDBACK_LABELS = ['yes' => 'Save to buy', 'good' => 'Good pick', 'no' => 'Not for me'];
 const TWEAK_REVIEW_EVERY = 5;
 const TWEAK_REVIEW_GAP = 900;
-const TWEAK_JOB_TIMEOUT = 180;
 
 function feedback_all(?string $decision = null): array
 {
@@ -226,19 +225,12 @@ function tweaks_unreviewed(): int
 
 function tweak_job(): array
 {
-    $job = json_decode((string) setting_get('tweak_job', '{}'), true);
-    $job = is_array($job) ? $job : [];
-    if (in_array($job['state'] ?? '', ['queued', 'running'], true) && time() - (int) ($job['started'] ?? 0) > TWEAK_JOB_TIMEOUT) {
-        job_log_failure('feedback review', 'Timed out while ' . $job['state'] . '.');
-        $job['state'] = 'failed';
-        setting_set('tweak_job', json_encode($job));
-    }
-    return $job;
+    return job_get('tweak_job');
 }
 
 function tweak_job_active(): bool
 {
-    return in_array(tweak_job()['state'] ?? '', ['queued', 'running'], true);
+    return job_is_active(tweak_job());
 }
 
 /** Start a review in the background once enough new feedback has built up. */
@@ -254,59 +246,31 @@ function tweaks_maybe_review(bool $now = false): bool
             return false;
         }
     }
-    $id = bin2hex(random_bytes(8));
-    setting_set('tweak_job', json_encode(['id' => $id, 'state' => 'queued', 'started' => time()]));
-    $php = suggestion_job_cli();
-    if ($php !== '') {
-        $command = escapeshellarg($php) . ' ' . escapeshellarg(__DIR__ . '/suggestion-worker.php') . ' ' . escapeshellarg('tweaks:' . $id);
-        exec('nohup ' . $command . ' > /dev/null 2>&1 < /dev/null &');
-        for ($i = 0; $i < 20; $i++) {
-            if ((tweak_job()['state'] ?? '') !== 'queued') {
-                return true;
-            }
-            usleep(100000);
-        }
+    $id = job_queue('tweak_job');
+    if ($id === null) {
+        return false;
+    }
+    if (job_spawn('tweak_job', $id)) {
+        return true;
     }
     if ($now) {
         @set_time_limit(120);
         tweaks_review_run($id);
         return true;
     }
-    setting_set('tweak_job', json_encode(['id' => $id, 'state' => 'failed', 'started' => time()]));
+    job_save('tweak_job', ['state' => 'failed'] + tweak_job());
     return false;
 }
 
 function tweaks_review_run(string $id): void
 {
-    $pdo = db();
-    $pdo->exec('BEGIN IMMEDIATE');
-    $job = tweak_job();
-    if (($job['id'] ?? '') !== $id || ($job['state'] ?? '') !== 'queued') {
-        $pdo->exec('COMMIT');
-        return;
-    }
-    $job['state'] = 'running';
-    setting_set('tweak_job', json_encode($job));
-    $pdo->exec('COMMIT');
-    register_shutdown_function(function () use ($id) {
-        $current = tweak_job();
-        if (($current['id'] ?? '') === $id && ($current['state'] ?? '') === 'running') {
-            job_log_failure('feedback review', job_fatal_detail());
-            setting_set('tweak_job', json_encode(['state' => 'failed'] + $current));
-        }
-    });
-    try {
+    job_run('tweak_job', $id, function (): array {
         $added = tweaks_review();
-        $job['state'] = $added === null ? 'failed' : 'done';
-        $job['added'] = (int) $added;
         if ($added === null) {
             job_log_failure('feedback review', (string) setting_get('last_claude_error', '') ?: 'Claude did not return a usable answer.');
         }
-    } catch (Throwable $e) {
-        job_log_failure('feedback review', job_error_detail($e), $e);
-        $job['state'] = 'failed';
-    }
-    setting_set('tweak_job', json_encode($job));
+        return ['state' => $added === null ? 'failed' : 'done', 'added' => (int) $added];
+    });
 }
 
 /** Ask Claude to look over the feedback for mistakes and patterns. */

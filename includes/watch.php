@@ -27,10 +27,8 @@ function watch_check_shop(array $shop): array
     $saved = 0;
     if (!empty($result['ok'])) {
         foreach ($result['products'] as $product) {
-            if (!empty($product['brand']) && brand_is_blocked((string) $product['brand'])) {
-                continue;
-            }
-            if (!catalog_fits_department($product)) {
+            // Sold-out and pricey items are kept here, in case they come back or come down.
+            if (!catalog_suits_me($product)) {
                 continue;
             }
             catalog_upsert_product((int) $shop['id'], $product);
@@ -67,32 +65,29 @@ function watch_recheck_due(int $limit, int $olderThan): array
 function watch_recheck_saved(int $limit = 20, int $olderThan = 86400): int
 {
     $rows = watch_recheck_due($limit, $olderThan);
+    $pages = catalog_read_products(array_column($rows, 'url'));
     $updated = 0;
-    // Read each group before opening the next, so only a few full pages are held at once.
-    foreach (array_chunk($rows, HTTP_AT_ONCE) as $group) {
-        $pages = http_get_many(array_column($group, 'url'), 8);
-        foreach ($group as $row) {
-            $page = $pages[$row['url']] ?? null;
-            if (!$page || !$page['ok']) {
-                watch_mark_unread((int) $row['id'], in_array($page['status'] ?? 0, [404, 410], true));
-                continue;
-            }
-            $parsed = catalog_parse_product_html($page['url'], $page['body']);
-            if ((empty($parsed['structured']) && empty($parsed['meta_price'])) || $parsed['price'] === null || $parsed['currency'] !== $row['currency']) {
-                // Landing on a different page without a product usually means it has been taken down.
-                $moved = url_key($page['url']) !== url_key((string) $row['url']) && empty($parsed['structured']);
-                watch_mark_unread((int) $row['id'], $moved);
-                continue;
-            }
-            $row['price'] = $parsed['price'];
-            $row['available'] = $parsed['available'];
-            $row['sizes'] = $parsed['sizes'] ?? null;
-            $row['description'] = ($parsed['description'] ?? '') ?: ($row['description'] ?? '');
-            $row['category'] = ($parsed['category'] ?? '') ?: ($row['category'] ?? '');
-            $row['on_sale'] = $row['compare_at_price'] !== null && (float) $row['compare_at_price'] > $parsed['price'];
-            catalog_upsert_product($row['shop_id'] !== null ? (int) $row['shop_id'] : null, $row);
-            $updated++;
+    foreach ($rows as $row) {
+        $page = $pages[$row['url']];
+        $parsed = $page['parsed'];
+        if ($parsed === null) {
+            watch_mark_unread((int) $row['id'], in_array($page['status'], [404, 410], true));
+            continue;
         }
+        if ((empty($parsed['structured']) && empty($parsed['meta_price'])) || $parsed['price'] === null || $parsed['currency'] !== $row['currency']) {
+            // Landing on a different page without a product usually means it has been taken down.
+            $moved = url_key($page['url']) !== url_key((string) $row['url']) && empty($parsed['structured']);
+            watch_mark_unread((int) $row['id'], $moved);
+            continue;
+        }
+        $row['price'] = $parsed['price'];
+        $row['available'] = $parsed['available'];
+        $row['sizes'] = $parsed['sizes'] ?? null;
+        $row['description'] = ($parsed['description'] ?? '') ?: ($row['description'] ?? '');
+        $row['category'] = ($parsed['category'] ?? '') ?: ($row['category'] ?? '');
+        $row['on_sale'] = $row['compare_at_price'] !== null && (float) $row['compare_at_price'] > $parsed['price'];
+        catalog_upsert_product($row['shop_id'] !== null ? (int) $row['shop_id'] : null, $row);
+        $updated++;
     }
     sizes_refresh($rows, $limit);
     return $updated;

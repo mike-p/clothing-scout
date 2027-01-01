@@ -518,7 +518,7 @@ function suggestions_generate(int $limit = 6, bool $wide = true): int
         }
     }
 
-    suggestion_job_step('checking your shops');
+    job_step('checking your shops');
     $pool = suggestions_candidate_pool();
     $cutoff = gmdate('c', time() - 3 * 86400);
     $unchecked = count(array_filter(watch_shops(), fn($shop) => $shop['last_checked_at'] === null || $shop['last_checked_at'] < $cutoff));
@@ -529,19 +529,19 @@ function suggestions_generate(int $limit = 6, bool $wide = true): int
     } else {
         watch_run_batch(2, 12);
     }
-    suggestion_job_step('looking for brands at other shops');
+    job_step('looking for brands at other shops');
     stockists_check();
-    suggestion_job_step('trying new shops');
+    job_step('trying new shops');
     if ($wide && claude_available()) {
         discover_nearby_brands();
     }
-    suggestion_job_step('opening product pages');
+    job_step('opening product pages');
     $pool = catalog_review_pool(suggestions_candidate_pool());
 
-    suggestion_job_step('choosing suggestions');
+    job_step('choosing suggestions');
     $picked = claude_available() ? suggestions_from_claude($pool, $limit, $wide) : null;
     $picked ??= suggestions_pick_with_exploration($pool, $limit);
-    suggestion_job_step('checking sizes');
+    job_step('checking sizes');
     $picked = sizes_check_picks($picked, $pool, $limit);
     $picked = array_values(array_filter($picked, function (array $row): bool {
         $product = product_by_url((string) $row['url']) ?? $row;

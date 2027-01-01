@@ -119,8 +119,7 @@ function stockist_save(array $items, array $shop, string $brand): int
     $kept = 0;
     foreach ($items as $item) {
         $row = is_array($item) ? catalog_from_shopify_product($shop, $item) : null;
-        if (!$row || !stockist_brand_matches((string) $row['brand'], $brand) || $row['price'] === null || $row['available'] === false
-            || !price_fits($row) || !catalog_fits_department($row)) {
+        if (!$row || !stockist_brand_matches((string) $row['brand'], $brand) || $row['price'] === null || !catalog_could_buy($row)) {
             continue;
         }
         catalog_upsert_product($shop['shop_id'], ['source' => 'nearby'] + $row);

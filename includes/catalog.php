@@ -2,6 +2,18 @@
 
 declare(strict_types=1);
 
+/** Something I might wear: menswear, from a brand I have not hidden. */
+function catalog_suits_me(array $row): bool
+{
+    return catalog_fits_department($row) && (empty($row['brand']) || !brand_is_blocked((string) $row['brand']));
+}
+
+/** Something I could also buy now: in stock and within my prices. */
+function catalog_could_buy(array $row): bool
+{
+    return ($row['available'] ?? null) !== false && price_fits($row) && catalog_suits_me($row);
+}
+
 function catalog_upsert_product(?int $shopId, array $product): int
 {
     $url = (string) $product['url'];
@@ -560,6 +572,17 @@ function catalog_confirm_hat(array $product): array
     return $product;
 }
 
+/** Read product pages. Each result has ok, status and url, plus what was read in parsed (null if it could not be opened). */
+function catalog_read_products(array $urls, int $timeout = 8, ?float $deadline = null): array
+{
+    return http_read_many($urls, fn(array $page) => [
+        'ok' => $page['ok'],
+        'status' => $page['status'],
+        'url' => $page['url'],
+        'parsed' => $page['ok'] ? catalog_parse_product_html($page['url'], $page['body']) : null,
+    ], $timeout, $deadline);
+}
+
 /** Longest the page and hat checks may hold up a search. */
 const CATALOG_REVIEW_SECONDS = 45;
 
@@ -596,25 +619,12 @@ function catalog_review_pool(array $pool): array
             $urls[$url] = true;
         }
     }
-    // A few at a time, keeping only what was read: forty full pages at once is a lot of memory.
     $deadline = microtime(true) + CATALOG_REVIEW_SECONDS;
-    $pages = [];
-    foreach (array_chunk(array_keys($urls), 8) as $group) {
-        if (microtime(true) > $deadline) {
-            break;
-        }
-        suggestion_job_step('opening product pages');
-        foreach (http_get_many($group, 6) as $url => $page) {
-            if ($page['ok']) {
-                $pages[$url] = catalog_parse_product_html($page['url'], $page['body']);
-            }
-        }
-        unset($page);
-    }
+    $pages = catalog_read_products(array_keys($urls), 6, $deadline);
     $photos = 0;
     foreach ($pool as &$row) {
         $url = (string) ($row['url'] ?? '');
-        $parsed = $pages[$url] ?? null;
+        $parsed = $pages[$url]['parsed'] ?? null;
         if ($parsed) {
             $row['description'] = ($parsed['description'] ?? '') ?: (string) ($row['description'] ?? '');
             $row['category'] = trim(($parsed['category'] ?? '') . ' ' . (string) ($row['category'] ?? ''));

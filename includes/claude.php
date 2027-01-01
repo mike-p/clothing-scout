@@ -110,7 +110,7 @@ function claude_request(string $system, string|array $user, array $options = [])
         if ($usageId === null) {
             return null;
         }
-        suggestion_job_step('waiting for Claude');
+        job_step('waiting for Claude');
         $response = http_post_json('https://api.anthropic.com/v1/messages', $payload, [
             'x-api-key: ' . trim((string) $config['anthropic_api_key']),
             'anthropic-version: ' . $config['anthropic_version'],

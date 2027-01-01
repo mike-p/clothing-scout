@@ -19,11 +19,10 @@ $result = watch_weekly_run([
     'rechecked' => fn() => watch_recheck_saved(),
     'drops_emailed' => fn() => alert_send_drops(),
     'feedback_review' => function () {
-        if (tweaks_unreviewed() === 0 || !claude_available() || tweak_job_active()) {
+        $reviewId = tweaks_unreviewed() > 0 && claude_available() ? job_queue('tweak_job') : null;
+        if ($reviewId === null) {
             return false;
         }
-        $reviewId = bin2hex(random_bytes(8));
-        setting_set('tweak_job', json_encode(['id' => $reviewId, 'state' => 'queued', 'started' => time()]));
         tweaks_review_run($reviewId);
         return true;
     },

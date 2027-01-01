@@ -254,7 +254,6 @@ function api_feedback(array $row): array
 /** Apply queued phone actions in order. Each action keeps the id the phone gave it. */
 function api_actions(array $actions): void
 {
-    @set_time_limit(150);
     $results = [];
     foreach (array_slice($actions, 0, 40) as $action) {
         if (!is_array($action)) {
@@ -262,7 +261,7 @@ function api_actions(array $actions): void
         }
         $id = (string) ($action['id'] ?? '');
         try {
-            $message = api_run_action($action);
+            $message = action_run($action);
             $results[] = ['id' => $id, 'ok' => true, 'message' => $message];
             api_log_action($action, true, $message);
         } catch (Throwable $e) {
@@ -289,78 +288,4 @@ function api_log_action(array $action, bool $ok, string $message): void
         'message' => $message,
     ]);
     setting_set('app_actions', json_encode(array_slice($log, 0, 20)));
-}
-
-function api_run_action(array $action): string
-{
-    $type = (string) ($action['type'] ?? '');
-    if ($type === 'decide') {
-        $decision = (string) ($action['decision'] ?? '');
-        if (!in_array($decision, ['yes', 'good', 'no'], true)) {
-            throw new InvalidArgumentException('Unknown decision.');
-        }
-        $reason = $decision === 'no' ? trim((string) ($action['reason'] ?? '')) : '';
-        $productId = (int) ($action['product_id'] ?? 0);
-        $learned = $productId > 0
-            ? product_decide($productId, $decision, $reason)
-            : suggestion_decide((int) ($action['suggestion_id'] ?? 0), $decision, $reason);
-        if ($learned === null) {
-            return 'That item had already been answered.';
-        }
-        tweaks_maybe_review();
-        return match ($decision) {
-            'yes' => 'Saved to your Shortlist.',
-            'good' => 'Noted as a good pick.',
-            default => 'Noted that it is not for you.' . ($learned !== '' ? ' Learned: ' . $learned : ''),
-        };
-    }
-    if ($type === 'note') {
-        $learned = note_add((string) ($action['note'] ?? ''));
-        return $learned === null ? 'Write a note first.' : ($learned !== '' ? $learned : 'Note saved.');
-    }
-    if ($type === 'unlike') {
-        suggestion_unlike((int) ($action['suggestion_id'] ?? 0));
-        return 'Removed from your Shortlist.';
-    }
-    if ($type === 'generate') {
-        $jobId = suggestion_job_queue(!empty($action['wide']));
-        if ($jobId !== null && !suggestion_job_spawn($jobId)) {
-            suggestion_job_run($jobId);
-        }
-        return 'Search started.';
-    }
-    if ($type === 'tweak') {
-        return tweak_decide((int) ($action['tweak_id'] ?? 0), !empty($action['apply']));
-    }
-    if ($type === 'undo_feedback') {
-        return feedback_undo((int) ($action['feedback_id'] ?? 0)) ? 'Response undone.' : 'That response is no longer there.';
-    }
-    if ($type === 'correct_feedback') {
-        $learned = feedback_correct((int) ($action['feedback_id'] ?? 0), (string) ($action['decision'] ?? ''), (string) ($action['reason'] ?? ''));
-        return $learned === null ? 'That response could not be changed.' : 'Response updated.' . ($learned !== '' ? ' Learned: ' . $learned : '');
-    }
-    if ($type === 'review_feedback') {
-        return tweaks_maybe_review(true) ? 'Looking over your feedback.' : 'There is nothing new to review.';
-    }
-    if ($type === 'delete_note') {
-        return note_delete((int) ($action['note_id'] ?? 0)) ? 'Update undone.' : 'That update is no longer there.';
-    }
-    if ($type === 'never_brand') {
-        brand_never_show((string) ($action['brand'] ?? ''));
-        return 'That brand will stay hidden.';
-    }
-    if ($type === 'allow_brand') {
-        brand_allow((string) ($action['brand'] ?? ''));
-        return 'That brand can appear again.';
-    }
-    if ($type === 'save_alert') {
-        return alert_save((string) ($action['email'] ?? ''));
-    }
-    if ($type === 'check_prices') {
-        return watch_prices_now();
-    }
-    if ($type === 'check_shops') {
-        return watch_shops_now();
-    }
-    throw new InvalidArgumentException('Unknown action.');
 }
