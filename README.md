@@ -77,7 +77,7 @@ Run `php scripts/check.php` to check the core rules. It uses a throwaway databas
 
 Crashes, failed searches, Claude and email failures, and warnings are saved in `data/errors.log`, wherever they happen: a web page, a request from the phone app, a background search or the weekly check. Each entry shows what was asked for and the path through the code. Passwords, tokens and form contents are left out.
 
-The latest 50 are under **Recent errors** at the bottom of the Feedback page, along with when the weekly check last ran. Every page shows a notice if something has failed since you last looked, or if the weekly check is overdue. The file is kept to about 2 MB.
+The latest 50 are under **Recent errors** at the bottom of the Feedback page, along with when the weekly check last ran. **Clear** empties the list, while the entries stay in the file. Times are shown in UK time. Every page shows a notice if something has failed since you last looked, or if the weekly check is overdue. The file is kept to about 2 MB.
 
 The Shops page shows which shops could not be read, and when the scout will try again. H&M, Uniqlo, New Balance and Buzz Rickson's are never visited, because their own sites cannot be read. The scout looks for those brands at multi-brand shops instead. The list is `SHOPS_NOT_READ` in `includes/stockists.php`.
 

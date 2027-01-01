@@ -66,8 +66,12 @@ function render_header(string $title, string $active = ''): void
     }
     echo '<!DOCTYPE html><html lang="en-GB"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">';
     echo '<meta name="robots" content="noindex,nofollow"><title>' . h($title) . ' · Clothing scout</title>';
+    echo '<link rel="icon" href="' . h(scout_asset('assets/favicon.ico')) . '" sizes="48x48">';
+    echo '<link rel="icon" type="image/png" href="' . h(scout_asset('assets/icon.png')) . '" sizes="192x192">';
+    echo '<link rel="apple-touch-icon" href="' . h(scout_asset('assets/apple-touch-icon.png')) . '">';
     echo '<link rel="stylesheet" href="' . h(scout_asset('assets/app.css')) . '"></head><body>';
-    echo '<header class="top"><div class="wrap top-inner"><a class="brand" href="' . h(scout_url('suggestions')) . '">Clothing scout</a>';
+    echo '<header class="top"><div class="wrap top-inner"><a class="brand" href="' . h(scout_url('suggestions')) . '">';
+    echo '<img src="' . h(scout_asset('assets/icon.png')) . '" alt="" width="32" height="32">Clothing scout</a>';
     if (auth_logged_in()) {
         $status = suggestions_status();
         echo '<nav data-status="' . h(scout_url('status')) . '" data-running="' . ($status['running'] ? '1' : '0') . '" data-reviewing="' . ($status['reviewing'] ? '1' : '0') . '">';
@@ -298,9 +302,10 @@ function render_errors(array $entries, bool $open): void
 {
     echo '<details id="errors"' . ($open ? ' open' : '') . '><summary>Recent errors</summary><p class="reason">' . h(watch_weekly_status()['text']) . '</p>';
     if (!$entries) {
-        echo '<p class="reason">Nothing has gone wrong.</p></details>';
+        echo '<p class="reason">No errors to look at.</p></details>';
         return;
     }
+    echo form_start('clear_errors', '', 'Clearing…') . '<button class="secondary small" type="submit">Clear</button></form>';
     echo '<ul class="list">';
     foreach ($entries as $entry) {
         $label = date('j M H:i:s', (int) strtotime((string) $entry['at'])) . ' · ' . $entry['job'] . (($entry['kind'] ?? '') === 'warning' ? ' · warning' : '');

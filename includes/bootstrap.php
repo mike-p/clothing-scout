@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 const SCOUT_ROOT = __DIR__ . '/..';
 
+// The host runs on another zone. Times are stored with their offset, so this only changes what is shown.
+date_default_timezone_set('Europe/London');
+
 function scout_config(): array
 {
     static $config = null;

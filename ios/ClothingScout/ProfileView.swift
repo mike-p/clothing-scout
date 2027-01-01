@@ -340,7 +340,14 @@ struct ErrorsView: View {
     var body: some View {
         ExtrasList(title: "Recent errors") { extras in
             Text(extras.weekly).font(ScoutTheme.body(13)).foregroundStyle(ScoutTheme.muted)
-            if extras.errors.isEmpty { Text("Nothing has gone wrong.").font(ScoutTheme.body()) }
+            if extras.errors.isEmpty {
+                Text("No errors to look at.").font(ScoutTheme.body())
+            } else {
+                Button("Clear") { store.run("clear_errors") }
+                    .font(ScoutTheme.label(14))
+                    .foregroundStyle(ScoutTheme.accent)
+                    .disabled(store.isWaiting("clear_errors"))
+            }
             ForEach(Array(extras.errors.enumerated()), id: \.offset) { _, entry in
                 VStack(alignment: .leading, spacing: 4) {
                     Text(entry.title).font(ScoutTheme.label(14))

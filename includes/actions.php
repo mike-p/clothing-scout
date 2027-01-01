@@ -27,6 +27,7 @@ function action_run(array $action, ?callable $beforeWork = null): string
         'check_prices' => watch_prices_now(),
         'check_shops' => watch_shops_now(),
         'more_sales' => sales_next(),
+        'clear_errors' => errors_clear() ? 'Errors cleared.' : 'The errors could not be cleared.',
         default => throw new InvalidArgumentException('Unknown action.'),
     };
 }

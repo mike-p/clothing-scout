@@ -121,7 +121,9 @@ function error_record(string $source, string $detail, string $kind = 'failure', 
 /** The latest errors, newest first. */
 function errors_recent(int $limit = 50): array
 {
-    $entries = [];
+    // Failures recorded before the file existed.
+    $before = json_decode((string) setting_get('job_failures', '[]'), true) ?: [];
+    $entries = array_reverse($before);
     $path = error_log_path();
     foreach ([$path . '.old', $path] as $file) {
         $size = (int) @filesize($file);
@@ -131,15 +133,21 @@ function errors_recent(int $limit = 50): array
         $text = (string) @file_get_contents($file, false, null, max(0, $size - 300000));
         foreach (explode("\n", $text) as $line) {
             $entry = json_decode($line, true);
-            if (is_array($entry) && isset($entry['at'], $entry['detail'])) {
+            if (isset($entry['cleared'])) {
+                $entries = [];
+            } elseif (is_array($entry) && isset($entry['at'], $entry['detail'])) {
                 $entries[] = $entry;
             }
         }
     }
-    // Failures recorded before the file existed.
-    $before = json_decode((string) setting_get('job_failures', '[]'), true) ?: [];
-    $entries = array_merge(array_reverse($before), $entries);
     return array_slice(array_reverse($entries), 0, $limit);
+}
+
+/** Empty the list. Earlier entries stay in the file, in case they are needed to trace a fault. */
+function errors_clear(): bool
+{
+    $line = json_encode(['cleared' => gmdate('c')]) . "\n";
+    return @file_put_contents(error_log_path(), $line, FILE_APPEND | LOCK_EX) !== false;
 }
 
 /** Failures since the Feedback page was last opened. Warnings are listed there but not counted. */

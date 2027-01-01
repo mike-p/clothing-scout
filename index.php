@@ -75,6 +75,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         'save_alert' => 'liked',
         'check_shops' => 'sales',
         'more_sales' => 'sales',
+        'clear_errors' => 'feedback',
     ][$action] ?? null;
     if ($back !== null) {
         $fields = ['type' => $action === 'add_note' ? 'note' : $action, 'apply' => ($_POST['choice'] ?? '') === 'apply', 'email' => $_POST['alert_email'] ?? ''] + $_POST;
