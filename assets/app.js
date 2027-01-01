@@ -199,6 +199,22 @@ if (tab) {
 
   const shortlist = nav.querySelector('[data-shortlist-tab]');
   const feedback = nav.querySelector('[data-feedback-tab]');
+  const profile = nav.querySelector('[data-profile-tab]');
+
+  // Errors show on Profile at every width. A phone has no Feedback tab, so Profile counts the tweaks there too.
+  const countProfile = (status) => {
+    if (!profile) return;
+    profile.querySelectorAll('.new-count').forEach((b) => b.remove());
+    profile.classList.toggle('has-new', status.errors > 0);
+    [[status.errors, 'wide-only'], [status.tweaks + status.errors, 'phone-only']].forEach(([value, width]) => {
+      if (!value) return;
+      const badge = document.createElement('span');
+      badge.className = `new-count ${width}`;
+      badge.textContent = value;
+      badge.setAttribute('aria-label', `${value} new`);
+      profile.appendChild(badge);
+    });
+  };
 
   const count = (link, value, label) => {
     if (!link) return;
@@ -216,6 +232,7 @@ if (tab) {
   const paint = (status) => {
     count(shortlist, status.drops, 'price drops');
     count(feedback, status.tweaks, 'suggested tweaks');
+    countProfile(status);
     tab.querySelector('.new-count, .searching-dot')?.remove();
     tab.classList.toggle('has-new', status.new > 0);
     tab.classList.toggle('is-searching', status.new === 0 && status.running);

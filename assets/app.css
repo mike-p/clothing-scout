@@ -17,7 +17,7 @@ body {
 }
 a { color: inherit; }
 .wrap { width: min(1080px, calc(100% - 32px)); margin: 0 auto; }
-.top { border-bottom: 1px solid var(--line); background: rgba(255,253,249,.9); position: sticky; top: 0; }
+.top { border-bottom: 1px solid var(--line); background: rgba(255,253,249,.9); position: sticky; top: 0; z-index: 1; }
 .top-inner { display: flex; justify-content: space-between; gap: 16px; align-items: center; padding: 16px 0; }
 .brand { font-weight: 700; text-decoration: none; letter-spacing: .02em; }
 .brand { display: flex; align-items: center; gap: 10px; }
@@ -25,6 +25,11 @@ a { color: inherit; }
 nav { display: flex; flex-wrap: wrap; gap: 12px; }
 nav a { text-decoration: none; color: var(--muted); }
 nav a.active, nav a:hover { color: var(--ink); }
+nav svg { display: none; }
+.phone-only, nav .phone-only { display: none; }
+.sub-tabs { gap: 8px; margin-bottom: 20px; }
+.sub-tabs a { border: 1px solid var(--line); border-radius: 999px; padding: 6px 14px; background: var(--card); white-space: nowrap; }
+.sub-tabs a.active { background: var(--accent); border-color: var(--accent); color: white; }
 .new-count { display: inline-block; min-width: 20px; margin-left: 6px; padding: 0 6px; border-radius: 999px; background: var(--sale); color: white; font-size: 12px; font-weight: 700; line-height: 20px; text-align: center; animation: pulse 1.6s ease-in-out infinite; }
 nav a.has-new { color: var(--ink); font-weight: 700; }
 .searching-dot { display: inline-block; width: 8px; height: 8px; margin-left: 6px; border-radius: 50%; background: var(--accent); animation: blink 1.2s ease-in-out infinite; }
@@ -188,7 +193,19 @@ details > summary { cursor: pointer; }
   input, textarea { font-size: 16px; }
   .top { position: static; }
   .top-inner { gap: 8px; padding: 12px 0; }
-  nav a { padding: 6px 0; }
+  /* A phone copies the app: the same five tabs along the bottom, and Feedback under Profile. */
+  .top nav { position: fixed; z-index: 3; left: 0; right: 0; bottom: 0; display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 0; padding: 6px 4px calc(6px + env(safe-area-inset-bottom)); background: var(--card); border-top: 1px solid var(--line); }
+  .top nav a { position: relative; display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 4px 0; font-size: 12px; }
+  .top nav a.active, .top nav a.active-phone { color: var(--accent); font-weight: 700; }
+  .top nav svg { display: block; width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+  .top nav .new-count, .top nav .searching-dot { position: absolute; top: 0; left: calc(50% + 8px); margin: 0; }
+  .wide-only, .top nav a.wide-only, .top nav .new-count.wide-only { display: none; }
+  nav .phone-only, .phone-only { display: initial; }
+  .sub-tabs.phone-only { display: flex; }
+  .sub-tabs { flex-wrap: nowrap; overflow-x: auto; }
+  .top nav .new-count.phone-only { display: inline-block; }
+  body { padding-bottom: calc(72px + env(safe-area-inset-bottom)); }
+  .toast { bottom: calc(84px + env(safe-area-inset-bottom)); }
   main { padding-top: 16px; }
   .panel { padding: 16px; }
   .row.tight { flex-direction: row; align-items: center; }

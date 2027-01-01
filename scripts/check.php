@@ -532,6 +532,8 @@ foreach ($pages as $slug => $expected) {
     $complete = $slug === 'status' || str_contains($html, '</html>');
     check("{$slug} page loads", [$code, $complete, str_contains($html, $expected), $errors], [0, true, true, '']);
 }
+$drawn = (string) shell_exec(escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg(__DIR__ . '/render-page.php') . ' ' . escapeshellarg($dir) . ' profile');
+check('Profile has its parts and log out', array_map(fn($link) => str_contains($drawn, 'href="/scout/' . $link . '"'), ['feedback', 'profile?tab=brands', 'profile?tab=updates', 'profile?tab=scores', 'profile?tab=wardrobe', 'profile?tab=errors', 'logout']), array_fill(0, 7, true));
 foreach (['cron.php', 'includes/job-worker.php'] as $file) {
     $output = [];
     exec(escapeshellarg(PHP_BINARY) . ' -l ' . escapeshellarg(dirname(__DIR__) . '/' . $file) . ' 2>&1', $output, $code);

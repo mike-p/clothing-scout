@@ -83,14 +83,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         'save_alert' => 'liked',
         'check_shops' => 'sales',
         'more_sales' => 'sales',
-        'clear_errors' => 'feedback',
+        'clear_errors' => 'profile',
     ][$action] ?? null;
     if ($back !== null) {
         $fields = ['type' => $action === 'add_note' ? 'note' : $action, 'apply' => ($_POST['choice'] ?? '') === 'apply', 'email' => $_POST['alert_email'] ?? ''] + $_POST;
         $answered = false;
+        // Actions on a part of Profile go back to that part.
+        $tab = ['delete_note' => 'updates', 'never_brand' => 'brands', 'allow_brand' => 'brands', 'clear_errors' => 'errors'][$action] ?? '';
         // Correcting or undoing a response keeps the same place in the list.
         $target = in_array($action, ['correct_feedback', 'undo_feedback'], true)
-            ? feedback_url($_GET) . '#responses' : scout_url($back);
+            ? feedback_url($_GET) . '#responses' : scout_url($back) . ($tab === '' ? '' : '?tab=' . $tab);
         try {
             $message = action_run($fields, function () use ($target, &$answered): void {
                 $answered = true;
@@ -141,7 +143,7 @@ if ($page === 'status') {
     session_write_close();
     header('Content-Type: application/json');
     header('Cache-Control: no-store');
-    echo json_encode(suggestions_status());
+    echo json_encode(suggestions_status() + ['errors' => errors_new_count()]);
     exit;
 }
 
@@ -251,10 +253,9 @@ if ($page === 'shops') {
 if ($page === 'feedback') {
     $filter = (string) ($_GET['show'] ?? '');
     $filter = isset(FEEDBACK_LABELS[$filter]) ? $filter : null;
-    $newErrors = errors_new_count();
-    errors_mark_seen();
     render_header('Feedback', 'feedback');
     render_flash();
+    render_profile_tabs('feedback');
     render_tweaks();
 
     $older = !empty($_GET['older']);
@@ -279,22 +280,21 @@ if ($page === 'feedback') {
     render_feedback_pager($list, $here);
     echo '</section>';
 
-    $prefs = preference_all_effective();
-    echo '<section class="panel"><details><summary>All ' . count($prefs) . ' preference scores</summary><ul class="list scores">';
-    foreach ($prefs as $pref) {
-        echo '<li>' . h(str_replace(':', ': ', $pref['tag'])) . ' · ' . h(number_format((float) $pref['score'], 1)) . '</li>';
-    }
-    echo '</ul></details>';
-    render_errors(errors_recent(), $newErrors > 0);
-    echo '</section>';
     render_footer();
     exit;
 }
 
 if ($page === 'profile') {
-    $profile = profile_get();
-    render_header('Profile', 'profile');
+    $tab = (string) ($_GET['tab'] ?? '');
+    $tab = in_array($tab, ['brands', 'updates', 'scores', 'wardrobe', 'errors'], true) ? $tab : '';
+    if ($tab === 'errors') {
+        errors_mark_seen();
+    }
+    render_header('Profile', $tab === 'errors' ? 'errors' : 'profile');
     render_flash();
+    render_profile_tabs($tab);
+    if ($tab === '') {
+    $profile = profile_get();
     echo '<section class="panel"><h1>Your profile</h1>';
     render_profile_update_form();
     $style = style_get();
@@ -318,9 +318,14 @@ if ($page === 'profile') {
         echo '</details>';
     }
     echo '</section>';
+    echo '<p><a class="shop-link" href="' . h(scout_url('logout')) . '">Log out</a></p>';
+    }
 
+    if ($tab === 'updates') {
     $notes = notes_all();
-    if ($notes) {
+    if (!$notes) {
+        echo '<p class="empty">No updates yet. Add one on Your profile.</p>';
+    } else {
         echo '<section class="panel"><h2>Your updates</h2><ul class="list">';
         foreach ($notes as $note) {
             echo '<li><strong>' . h($note['body']) . '</strong> <span class="reason">' . h(date('j M', (int) strtotime((string) $note['created_at']))) . '</span>';
@@ -332,7 +337,9 @@ if ($page === 'profile') {
         }
         echo '</ul></section>';
     }
+    }
 
+    if ($tab === 'brands') {
     echo '<section class="panel"><h2>Brands</h2><ul class="list">';
     foreach (brands_all() as $brand) {
         echo '<li><strong>' . h($brand['name']) . '</strong> ';
@@ -345,7 +352,9 @@ if ($page === 'profile') {
         echo '</li>';
     }
     echo '</ul></section>';
+    }
 
+    if ($tab === 'scores') {
     $prefs = preference_all_effective();
     $likes = array_slice(array_filter($prefs, fn($p) => $p['score'] >= 0.2), 0, 16);
     $cooled = array_slice(array_reverse(array_filter($prefs, fn($p) => $p['score'] <= -0.2)), 0, 16);
@@ -357,11 +366,18 @@ if ($page === 'profile') {
         }
         echo $group ? '</ul></div>' : '<li>Nothing yet</li></ul></div>';
     }
-    echo '</div></section>';
+    echo '</div><details><summary>All ' . count($prefs) . ' preference scores</summary><ul class="list scores">';
+    foreach ($prefs as $pref) {
+        echo '<li>' . h(str_replace(':', ': ', $pref['tag'])) . ' · ' . h(number_format((float) $pref['score'], 1)) . '</li>';
+    }
+    echo '</ul></details></section>';
+    }
 
-
+    if ($tab === 'wardrobe') {
     $wardrobe = wardrobe_summary();
-    if ($wardrobe) {
+    if (!$wardrobe) {
+        echo '<p class="empty">No order history yet.</p>';
+    } else {
         echo '<section class="panel"><h2>Your wardrobe history</h2><p>' . h($wardrobe['summary'] ?? '') . '</p><dl class="brief">';
         foreach (['sizes' => 'Sizes', 'spending' => 'Spending', 'returns' => 'Returns'] as $key => $label) {
             if (!empty($wardrobe[$key])) {
@@ -377,6 +393,13 @@ if ($page === 'profile') {
             echo '<li>' . h($label) . ' <span class="reason">' . h($meta) . '</span></li>';
         }
         echo '</ul></details></section>';
+    }
+    }
+
+    if ($tab === 'errors') {
+        echo '<section class="panel">';
+        render_errors(errors_recent(), true);
+        echo '</section>';
     }
 
     render_footer();

@@ -63,7 +63,7 @@ The app uses the same 16px card and photo frame.
 
 ## Website components
 
-**Header.** Sticky cream bar. Brand on the left. Navigation: Suggestions, Sales, Shortlist, Shops, Feedback, Profile, Log out. The current page is ink; the others are muted. A red count badge marks new suggestions, price drops, or tweaks. A green dot means a search is running.
+**Header.** Sticky cream bar. Brand on the left. Navigation on a computer: Suggestions, Sales, Shortlist, Shops, Feedback, Profile. The current page is ink; the others are muted. A red count badge marks new suggestions, price drops, tweaks (on Feedback) or errors (on Profile). Profile has sub tabs: Your profile, Brands, Your updates, Preference scores, Wardrobe history, Recent errors. Log out is at the foot of Your profile. A green dot means a search is running.
 
 **Item card.** Photo, brand line, sale or new-idea badge, title, price, struck-through previous price, price-drop note, scout reason, other sale colours, then a shop link. Save to buy is the full-width green button. Good pick and Not for me sit side by side as outlined buttons. Not for me opens an optional reason field and a Send button.
 
@@ -107,7 +107,7 @@ The app uses the same 16px card and photo frame.
 
 ## Layout notes
 
-- Website navigation wraps, and on a narrow screen the header stacks.
+- On a narrow screen the website copies the app: a bottom bar of Suggestions, Sales, Shortlist, Shops and Profile, with Feedback as a sub tab of Profile.
 - Website item decisions stay on the card. The app can also use the swipes above.
 - One item, one decision. After a decision the item leaves the list.
 - Prices are in pounds unless a shop uses another currency.

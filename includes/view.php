@@ -51,6 +51,42 @@ function render_brief_form(array $profile, string $button): void
     echo '<button type="submit">' . h($button) . '</button></form>';
 }
 
+/** The app's tab icons, drawn simply. Only the phone's tab bar shows them. */
+const NAV_ICONS = [
+    'suggestions' => '<path d="M10 4l1.8 5.2L17 11l-5.2 1.8L10 18l-1.8-5.2L3 11l5.2-1.8zM18 3v5M15.5 5.5h5"/>',
+    'sales' => '<path d="M3 12V4h8l10 10-8 8zM7.5 8.5h.01"/>',
+    'liked' => '<path d="M6 3h12v18l-6-4-6 4z"/>',
+    'shops' => '<path d="M4 10v11h16V10M3 10l2-6h14l2 6zM9 21v-6h6v6"/>',
+    'profile' => '<circle cx="12" cy="8" r="4"/><path d="M4 21c1-5 4-7 8-7s7 2 8 7"/>',
+];
+
+function nav_badge(int $count, string $label, string $class = ''): string
+{
+    return $count > 0 ? '<span class="new-count' . $class . '" aria-label="' . $count . ' ' . h($label) . '">' . $count . '</span>' : '';
+}
+
+/** The parts of Profile, as on the app's Profile screen. Feedback is only listed on a phone, where it has no tab of its own. */
+function render_profile_tabs(string $current): void
+{
+    $tabs = [
+        '' => 'Your profile',
+        'feedback' => 'Feedback',
+        'brands' => 'Brands',
+        'updates' => 'Your updates',
+        'scores' => 'Preference scores',
+        'wardrobe' => 'Wardrobe history',
+        'errors' => 'Recent errors',
+    ];
+    $counts = ['feedback' => [tweaks_open_count(), 'suggested tweaks'], 'errors' => [errors_new_count(), 'new errors']];
+    echo '<nav class="sub-tabs' . ($current === 'feedback' ? ' phone-only' : '') . '" aria-label="Profile">';
+    foreach ($tabs as $tab => $label) {
+        $href = $tab === 'feedback' ? scout_url('feedback') : scout_url('profile') . ($tab === '' ? '' : '?tab=' . $tab);
+        $class = trim(($current === $tab ? 'active' : '') . ($tab === 'feedback' ? ' phone-only' : ''));
+        echo '<a class="' . $class . '" href="' . h($href) . '"' . ($current === $tab ? ' aria-current="page"' : '') . '>' . h($label) . nav_badge(...($counts[$tab] ?? [0, ''])) . '</a>';
+    }
+    echo '</nav>';
+}
+
 function render_header(string $title, string $active = ''): void
 {
     $pages = [
@@ -64,7 +100,7 @@ function render_header(string $title, string $active = ''): void
     if ($active === 'setup') {
         $pages = ['setup' => 'Setup'];
     }
-    echo '<!DOCTYPE html><html lang="en-GB"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">';
+    echo '<!DOCTYPE html><html lang="en-GB"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">';
     echo '<meta name="robots" content="noindex,nofollow"><title>' . h($title) . ' · Clothing scout</title>';
     echo '<link rel="icon" href="' . h(scout_asset('assets/favicon.ico')) . '" sizes="48x48">';
     echo '<link rel="icon" type="image/png" href="' . h(scout_asset('assets/icon.png')) . '" sizes="192x192">';
@@ -76,7 +112,9 @@ function render_header(string $title, string $active = ''): void
         $status = suggestions_status();
         echo '<nav data-status="' . h(scout_url('status')) . '" data-running="' . ($status['running'] ? '1' : '0') . '" data-reviewing="' . ($status['reviewing'] ? '1' : '0') . '">';
         foreach ($pages as $page => $label) {
-            $class = $active === $page ? 'active' : '';
+            // On a phone Feedback is part of Profile, so Profile stays marked while you are there.
+            $class = $active === $page ? 'active' : ($page === 'profile' && $active === 'feedback' ? 'active-phone' : '');
+            $class .= $page === 'feedback' ? ' wide-only' : '';
             $badge = '';
             if ($page === 'suggestions') {
                 if ($status['new'] > 0) {
@@ -95,10 +133,21 @@ function render_header(string $title, string $active = ''): void
                 $class .= ' has-new';
                 $badge = '<span class="new-count" aria-label="' . $status['tweaks'] . ' suggested tweaks">' . $status['tweaks'] . '</span>';
             }
-            $hook = ['suggestions' => ' data-suggestions-tab', 'liked' => ' data-shortlist-tab', 'feedback' => ' data-feedback-tab'][$page] ?? '';
-            echo '<a class="' . trim($class) . '" href="' . h(scout_url($page)) . '"' . $hook . '>' . h($label) . $badge . '</a>';
+            // Errors are on Profile everywhere. A phone's Profile tab counts the tweaks too.
+            if ($page === 'profile') {
+                $errors = errors_new_count();
+                $class .= $errors > 0 ? ' has-new' : '';
+                $badge = nav_badge($errors, 'new errors', ' wide-only') . nav_badge($status['tweaks'] + $errors, 'new', ' phone-only');
+            }
+            $hook = ['suggestions' => ' data-suggestions-tab', 'liked' => ' data-shortlist-tab', 'feedback' => ' data-feedback-tab', 'profile' => ' data-profile-tab'][$page] ?? '';
+            $icon = isset(NAV_ICONS[$page]) ? '<svg viewBox="0 0 24 24" aria-hidden="true">' . NAV_ICONS[$page] . '</svg>' : '';
+            echo '<a class="' . trim($class) . '" href="' . h(scout_url($page)) . '"' . $hook . '>' . $icon . h($label) . $badge . '</a>';
         }
-        echo '<a href="' . h(scout_url('logout')) . '">Log out</a></nav>';
+        // Log out is on Profile, which is not there until the first brief is saved.
+        if ($active === 'setup') {
+            echo '<a href="' . h(scout_url('logout')) . '">Log out</a>';
+        }
+        echo '</nav>';
     }
     // Pages of items are a single narrower column, so each card can sit on its side.
     $feed = in_array($active, ['suggestions', 'sales', 'liked'], true) ? ' feed' : '';
@@ -112,11 +161,11 @@ function render_header(string $title, string $active = ''): void
         } elseif ($error !== '') {
             echo '<p class="notice">' . h($error) . ' Basic matching was used instead.</p>';
         }
-        $new = $active === 'feedback' ? 0 : errors_new_count();
+        $new = $active === 'errors' ? 0 : errors_new_count();
         $weekly = watch_weekly_status();
         $alerts = array_filter([$new ? ($new === 1 ? 'Something failed' : $new . ' things failed') . ' since you last looked.' : '', $weekly['problem'] ? $weekly['text'] : '']);
-        if ($alerts && $active !== 'feedback') {
-            echo '<p class="notice">' . h(implode(' ', $alerts)) . ' <a href="' . h(scout_url('feedback')) . '#errors">See what happened</a></p>';
+        if ($alerts && $active !== 'errors') {
+            echo '<p class="notice">' . h(implode(' ', $alerts)) . ' <a href="' . h(scout_url('profile')) . '?tab=errors">See what happened</a></p>';
         }
     }
 }
