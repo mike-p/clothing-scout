@@ -98,13 +98,15 @@ function api_card(array $item, string $kind): array
 function api_bootstrap(): array
 {
     $profile = profile_get();
+    $sales = sales_set();
     return [
         'ok' => true,
         'saved_at' => now_iso(),
         'claude' => claude_available(),
         'status' => suggestions_status() + ['errors' => errors_new_count(), 'outcome' => api_search_outcome()],
         'suggestions' => array_map(fn($row) => api_card($row, 'suggestion'), suggestions_pending()),
-        'sales' => array_map(fn($row) => api_card($row, 'product'), products_on_sale()),
+        'sales' => array_map(fn($row) => api_card($row, 'product'), $sales['items']),
+        'sales_set' => array_diff_key($sales, ['items' => 1]),
         'shortlist' => array_map(fn($row) => api_card($row, 'shortlist'), suggestions_liked()),
         'profile' => [
             'summary' => (string) (style_get()['summary'] ?? ''),

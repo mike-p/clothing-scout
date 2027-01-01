@@ -26,6 +26,7 @@ function action_run(array $action, ?callable $beforeWork = null): string
         'save_alert' => alert_save($text('email')),
         'check_prices' => watch_prices_now(),
         'check_shops' => watch_shops_now(),
+        'more_sales' => sales_next(),
         default => throw new InvalidArgumentException('Unknown action.'),
     };
 }

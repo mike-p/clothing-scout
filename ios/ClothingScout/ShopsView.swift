@@ -84,6 +84,49 @@ struct SalesTools: View {
     }
 }
 
+/// Says how big today's set is, under the Sales title.
+struct SalesCount: View {
+    let left: Int
+    let set: SalesSet
+
+    var body: some View {
+        Text("\(left < set.size ? "\(left) left of \(set.size)" : "\(left) picked for you"), from \(set.total) sale items. A fresh set each day.")
+            .font(ScoutTheme.body())
+            .foregroundStyle(ScoutTheme.muted)
+            .contentTransition(.numericText())
+            .listRowBackground(Color.clear)
+            .listRowSeparator(.hidden)
+            .rowSpacing(top: 0, bottom: 8)
+    }
+}
+
+/// The end of the Sales list: a place to stop, with more only if asked for.
+struct SalesEnd: View {
+    let left: Int
+    let set: SalesSet
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(left == 0 ? "All done for today" : "That’s today’s set")
+                .font(ScoutTheme.title(20))
+                .foregroundStyle(ScoutTheme.ink)
+            Text(set.more > 0
+                ? "\(set.more) more sale item\(set.more == 1 ? " matches" : "s match") your profile. There’s a fresh set tomorrow, or you can see more now."
+                : "You’ve seen everything in the sales that matches your profile.")
+                .font(ScoutTheme.body())
+                .foregroundStyle(ScoutTheme.muted)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .listRowBackground(Color.clear)
+        .listRowSeparator(.hidden)
+        .rowSpacing(top: 16, bottom: 8)
+        if set.more > 0 {
+            WorkButton(title: left == 0 ? "Show \(min(20, set.more)) more" : "Show \(min(20, set.more)) different ones", working: "Picking…", type: "more_sales")
+        }
+    }
+}
+
 /// "Check prices now" and the address for price-drop emails.
 struct ShortlistTools: View {
     @EnvironmentObject private var store: ScoutStore

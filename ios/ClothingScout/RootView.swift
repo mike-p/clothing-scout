@@ -104,30 +104,36 @@ struct CardList: View {
     let cards: [Card]
     let mode: CardMode
     @State private var wide = true
+    @State private var tops = CardTops()
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         NavigationStack {
+            ScrollViewReader { proxy in
             List {
                 Text(title)
                     .font(ScoutTheme.display(28))
                     .foregroundStyle(ScoutTheme.ink)
                     .listRowBackground(Color.clear)
                     .listRowSeparator(.hidden)
-                    .listRowInsets(EdgeInsets(top: 8, leading: 0, bottom: 4, trailing: 0))
-                if store.offline || store.trouble || !store.queue.isEmpty {
-                    Text(store.offline ? "Offline. Changes are saved on this phone." : store.trouble ? "The scout had a problem. Changes are saved on this phone." : "Sending \(store.queue.count) saved change\(store.queue.count == 1 ? "" : "s")…")
+                    .rowSpacing(top: 8, bottom: 4)
+                    .id("top")
+                if title == "Sales", let set = store.state?.salesSet, !cards.isEmpty { SalesCount(left: cards.count, set: set) }
+                // Ordinary sending is not mentioned here: a line that comes and goes would move the whole list.
+                if store.offline || store.trouble {
+                    Text(store.offline ? "Offline. Changes are saved on this phone." : "The scout had a problem. Changes are saved on this phone.")
                         .font(ScoutTheme.body(13))
                         .foregroundStyle(ScoutTheme.muted)
                         .listRowBackground(Color.clear)
                         .listRowSeparator(.hidden)
-                        .listRowInsets(EdgeInsets(top: 8, leading: 0, bottom: 8, trailing: 0))
+                        .rowSpacing(top: 8, bottom: 8)
                 }
                 if title == "Suggestions" {
                     if store.searching {
                         SearchingCard()
                             .listRowBackground(Color.clear)
                             .listRowSeparator(.hidden)
-                            .listRowInsets(EdgeInsets(top: 8, leading: 0, bottom: 8, trailing: 0))
+                            .rowSpacing(top: 8, bottom: 8)
                     } else {
                         Toggle("Search the wider web", isOn: $wide)
                             .font(ScoutTheme.body())
@@ -138,7 +144,7 @@ struct CardList: View {
                             .buttonStyle(ScoutPrimaryButton())
                             .listRowBackground(Color.clear)
                             .listRowSeparator(.hidden)
-                        .listRowInsets(EdgeInsets(top: 8, leading: 0, bottom: 8, trailing: 0))
+                        .rowSpacing(top: 8, bottom: 8)
                     }
                     if !cards.isEmpty {
                         Text("Swipe right to save · left to pass")
@@ -146,7 +152,7 @@ struct CardList: View {
                             .foregroundStyle(ScoutTheme.muted)
                             .listRowBackground(Color.clear)
                             .listRowSeparator(.hidden)
-                        .listRowInsets(EdgeInsets(top: 8, leading: 0, bottom: 8, trailing: 0))
+                        .rowSpacing(top: 8, bottom: 8)
                     }
                 }
                 if title == "Sales" { SalesTools() }
@@ -156,28 +162,91 @@ struct CardList: View {
                         PlaceholderCard()
                             .listRowBackground(Color.clear)
                             .listRowSeparator(.hidden)
-                            .listRowInsets(EdgeInsets(top: 8, leading: 0, bottom: 8, trailing: 0))
+                            .rowSpacing(top: 8, bottom: 8)
                     }
-                } else if cards.isEmpty {
+                } else if cards.isEmpty && !(title == "Sales" && (store.state?.salesSet?.more ?? 0) > 0) {
                     Text(emptyText).font(ScoutTheme.body()).foregroundStyle(ScoutTheme.muted)
                         .listRowBackground(Color.clear)
                         .listRowSeparator(.hidden)
-                        .listRowInsets(EdgeInsets(top: 8, leading: 0, bottom: 8, trailing: 0))
+                        .rowSpacing(top: 8, bottom: 8)
                 }
-                ForEach(Array(cards.enumerated()), id: \.element.id) { index, card in
-                    ItemCard(card: card, mode: mode, fromSale: title == "Sales", position: title == "Suggestions" ? "\(index + 1) of \(cards.count)" : nil)
+                ForEach(Array(cards.enumerated()), id: \.element.key) { index, card in
+                    ItemCard(card: card, mode: mode, position: title != "Shortlist" ? "\(index + 1) of \(cards.count)" : nil) { decision, reason in
+                        answer(card, decision: decision, reason: reason, proxy: proxy)
+                    } onSwipe: { decision in
+                        answerBySwipe(card, decision: decision, proxy: proxy)
+                    }
+                        .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named("cards")).minY } action: { tops.values[card.key] = $0 }
+                        .id(card.key)
                         .listRowBackground(Color.clear)
                         .listRowSeparator(.hidden)
-                        .listRowInsets(EdgeInsets(top: 8, leading: 0, bottom: 8, trailing: 0))
+                        .rowSpacing(top: 8, bottom: 8)
                 }
+                if title == "Sales", let set = store.state?.salesSet, set.total > 0 || set.size > 0 { SalesEnd(left: cards.count, set: set) }
             }
             .scrollContentBackground(.hidden)
             .background(ScoutTheme.bg)
             .toolbar(.hidden, for: .navigationBar)
+            .coordinateSpace(name: "cards")
+            .onChange(of: store.state?.salesSet?.pickedAt) {
+                if title == "Sales" { withAnimation { proxy.scrollTo("top", anchor: .top) } }
+            }
+            // Rows run edge to edge, so a card can slide right off the screen.
+            .listStyle(.plain)
+            .environment(\.rowMargin, 20)
+            .environment(\.defaultMinListRowHeight, 0)
+            // Keeps cards from showing behind the clock.
+            .safeAreaInset(edge: .top, spacing: 0) { Color.clear.frame(height: 0).background(ScoutTheme.bg, ignoresSafeAreaEdges: .top) }
             .refreshable {
                 await store.refresh()
                 await store.flush()
             }
+            }
+        }
+    }
+
+    /// Confirms on the card, slides it off, then brings the next one up into its place.
+    private func answer(_ card: Card, decision: String, reason: String, proxy: ScrollViewProxy) {
+        guard store.leaving[card.key] == nil else { return }
+        withAnimation(.spring(duration: 0.3, bounce: 0.35)) { send(card, decision: decision, reason: reason) }
+        Task {
+            // Long enough to read, and for the Not for me sheet to close.
+            try? await Task.sleep(for: .seconds(decision == "no" ? 0.75 : 0.5))
+            withAnimation(.easeIn(duration: 0.28)) { store.slideAway(card) }
+            try? await Task.sleep(for: .seconds(0.3))
+            closeGap(card, proxy: proxy)
+        }
+    }
+
+    private func send(_ card: Card, decision: String, reason: String = "") {
+        UIImpactFeedbackGenerator(style: decision == "no" || decision == "remove" ? .light : .medium).impactOccurred()
+        if decision == "remove" {
+            store.unlike(card)
+        } else {
+            store.decide(card, decision: decision, reason: reason, fromSale: title == "Sales")
+        }
+    }
+
+    /// The swipe has already moved the card away, so only the gap is left to close.
+    private func answerBySwipe(_ card: Card, decision: String, proxy: ScrollViewProxy) {
+        guard store.leaving[card.key] == nil else { return }
+        send(card, decision: decision)
+        closeGap(card, proxy: proxy)
+    }
+
+    private func closeGap(_ card: Card, proxy: ScrollViewProxy) {
+        // The buttons are at the bottom of a tall card, so start the next one from its top rather than part way down.
+        let index = cards.firstIndex { $0.key == card.key }
+        let next = index.flatMap { i in cards[(i + 1)...].first { store.leaving[$0.key] == nil } }
+        let startAtTop = (tops.values[card.key] ?? 0) < 0
+        withAnimation(reduceMotion ? .easeOut(duration: 0.2) : .spring(duration: 0.5, bounce: 0.12)) {
+            store.finishLeaving(card)
+            if startAtTop, let next { proxy.scrollTo(next.key, anchor: .top) }
+        }
+        tops.values[card.key] = nil
+        Task {
+            try? await Task.sleep(for: .seconds(0.7))
+            store.forgetDeparture(card)
         }
     }
 
@@ -194,14 +263,23 @@ struct CardList: View {
     }
 }
 
+/// Where each card is on screen. Not observed, so scrolling does not redraw the list.
+final class CardTops {
+    var values: [String: CGFloat] = [:]
+}
+
 struct ItemCard: View {
     @EnvironmentObject private var store: ScoutStore
     @Environment(\.openURL) private var openURL
     let card: Card
     let mode: CardMode
-    var fromSale = false
     var position: String?
+    let onAnswer: (_ decision: String, _ reason: String) -> Void
+    let onSwipe: (_ decision: String) -> Void
     @State private var asking = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var departure: Departure? { store.leaving[card.key] }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -224,7 +302,7 @@ struct ItemCard: View {
                         .clipShape(Capsule())
                 }
                 Spacer()
-                if let position { Text(position).font(ScoutTheme.body(12)).foregroundStyle(ScoutTheme.muted) }
+                if let position { Text(position).font(ScoutTheme.body(12)).foregroundStyle(ScoutTheme.muted).contentTransition(.numericText()) }
             }
             photo
             Text(card.label.uppercased())
@@ -268,38 +346,65 @@ struct ItemCard: View {
                     .foregroundStyle(ScoutTheme.accent)
                     .buttonStyle(.borderless)
             }
+            buttons
+                .opacity(departure == nil ? 1 : 0)
+                .overlay {
+                    if let departure {
+                        DepartureLabel(departure: departure)
+                            .transition(.scale(scale: 0.85).combined(with: .opacity))
+                    }
+                }
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(ScoutTheme.card)
+        .overlay(RoundedRectangle(cornerRadius: 16).stroke(departure?.colour ?? ScoutTheme.line, lineWidth: departure == nil ? 1 : 2))
+        .clipShape(RoundedRectangle(cornerRadius: 16))
+        .rotationEffect(.degrees(slide == 0 ? 0 : slide > 0 ? 4 : -4))
+        .offset(x: slide)
+        .opacity(reduceMotion && departure?.moving == true ? 0 : 1)
+        .allowsHitTesting(departure == nil)
+        .sheet(isPresented: $asking) {
+            NotForMeSheet(card: card) { onAnswer("no", $0) }
+        }
+        .swipeActions(edge: .leading, allowsFullSwipe: true) {
             if mode == .decide {
-                Button("Save to buy") { store.decide(card, decision: "yes", fromSale: fromSale) }
+                // Destructive, so the row carries on off the screen instead of springing back first.
+                Button("Save to buy", role: .destructive) { onSwipe("yes") }
+                    .tint(ScoutTheme.accent)
+            }
+        }
+        .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+            if mode == .decide {
+                // Not destructive: the card waits in place while it asks why, and stays if that is cancelled.
+                Button("Not for me") { asking = true }
+                    .tint(ScoutTheme.sale)
+            } else {
+                Button("Remove", role: .destructive) { onSwipe("remove") }
+                    .tint(ScoutTheme.sale)
+            }
+        }
+    }
+
+    private var slide: CGFloat {
+        guard let departure, departure.moving, !reduceMotion else { return 0 }
+        return departure.toRight ? 480 : -480
+    }
+
+    private var buttons: some View {
+        VStack(spacing: 12) {
+            if mode == .decide {
+                Button("Save to buy") { onAnswer("yes", "") }
                     .buttonStyle(ScoutPrimaryButton())
                 HStack {
-                    Button("Good pick") { store.decide(card, decision: "good", fromSale: fromSale) }
+                    Button("Good pick") { onAnswer("good", "") }
                         .buttonStyle(ScoutSecondaryButton())
                     Button("Not for me") { asking = true }
                         .buttonStyle(ScoutSecondaryButton())
                 }
             } else {
-                Button("Remove") { store.unlike(card) }
+                Button("Remove") { onAnswer("remove", "") }
                     .buttonStyle(ScoutSecondaryButton())
-            }
-        }
-        .padding(16)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(ScoutTheme.card)
-        .overlay(RoundedRectangle(cornerRadius: 16).stroke(ScoutTheme.line, lineWidth: 1))
-        .clipShape(RoundedRectangle(cornerRadius: 16))
-        .sheet(isPresented: $asking) {
-            NotForMeSheet(card: card, fromSale: fromSale)
-        }
-        .swipeActions(edge: .leading, allowsFullSwipe: true) {
-            if mode == .decide {
-                Button("Save to buy") { store.decide(card, decision: "yes", fromSale: fromSale) }
-                    .tint(ScoutTheme.accent)
-            }
-        }
-        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-            if mode == .decide {
-                Button("Not for me") { asking = true }
-                    .tint(ScoutTheme.sale)
             }
         }
     }
@@ -333,11 +438,27 @@ struct ItemCard: View {
     }
 }
 
+/// Takes the place of a card's buttons once it is answered.
+struct DepartureLabel: View {
+    let departure: Departure
+    @State private var bounce = false
+
+    var body: some View {
+        Label(departure.text, systemImage: departure.symbol)
+            .font(ScoutTheme.label(17))
+            .symbolEffect(.bounce, value: bounce)
+            .foregroundStyle(.white)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(departure.colour)
+            .clipShape(RoundedRectangle(cornerRadius: 24))
+            .onAppear { bounce = true }
+    }
+}
+
 struct NotForMeSheet: View {
-    @EnvironmentObject private var store: ScoutStore
     @Environment(\.dismiss) private var dismiss
     let card: Card
-    let fromSale: Bool
+    let onPass: (_ reason: String) -> Void
     @State private var note = ""
     @FocusState private var noteFocused: Bool
 
@@ -416,7 +537,7 @@ struct NotForMeSheet: View {
     }
 
     private func send(_ reason: String) {
-        store.decide(card, decision: "no", reason: reason, fromSale: fromSale)
+        onPass(reason)
         dismiss()
     }
 }

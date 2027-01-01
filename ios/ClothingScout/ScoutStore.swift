@@ -21,11 +21,16 @@ final class ScoutStore: ObservableObject {
     @Published var busy = false
     @Published var locked = false
 
+    /// Cards on their way out. They stay in their list until the animation ends.
+    @Published private(set) var leaving: [String: Departure] = [:]
+
     private let api = APIClient()
     private var flushing = false
     private var watching = false
     /// Goes up when the server confirms answers, so a copy requested before that is not shown.
     private var revision = 0
+    /// A server copy that arrived while a card was leaving, shown once it has gone so the list does not jump.
+    private var held: Bootstrap?
     private let cacheURL = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         .appendingPathComponent("clothing-scout.json")
 
@@ -95,6 +100,8 @@ final class ScoutStore: ObservableObject {
         state = nil
         extras = nil
         queue = []
+        leaving = [:]
+        held = nil
         saveCache()
     }
 
@@ -126,16 +133,40 @@ final class ScoutStore: ObservableObject {
     func decide(_ card: Card, decision: String, reason: String = "", fromSale: Bool = false) {
         var action = QueuedAction(id: UUID().uuidString, type: "decide", decision: decision, reason: reason)
         if fromSale || card.kind == "product" { action.productId = card.id } else { action.suggestionId = card.id }
-        hide(card)
+        leave(card, as: Departure(decision))
         enqueue(action)
     }
+
+    private func leave(_ card: Card, as departure: Departure) {
+        leaving[card.key] = departure
+    }
+
+    func slideAway(_ card: Card) { leaving[card.key]?.moving = true }
+
+    /// Takes the card out of its list. Call inside withAnimation so the next one moves up into its place.
+    func finishLeaving(_ card: Card) {
+        guard leaving[card.key] != nil else { return }
+        // Stays off screen while the gap closes, so it does not drift back in.
+        leaving[card.key]?.gone = true
+        if !cardsMoving, token != nil, let latest = held {
+            held = nil
+            show(latest)
+            startWatching()
+        }
+        state?.remove([card.key])
+        saveCache()
+    }
+
+    func forgetDeparture(_ card: Card) { leaving[card.key] = nil }
+
+    private var cardsMoving: Bool { leaving.values.contains { !$0.gone } }
 
     func note(_ text: String) {
         enqueue(QueuedAction(id: UUID().uuidString, type: "note", note: text))
     }
 
     func unlike(_ card: Card) {
-        state?.shortlist.removeAll { $0.id == card.id }
+        leave(card, as: Departure("remove"))
         enqueue(QueuedAction(id: UUID().uuidString, type: "unlike", suggestionId: card.id))
     }
 
@@ -216,7 +247,12 @@ final class ScoutStore: ObservableObject {
         startWatching()
     }
 
-    private static let checks: Set<String> = ["check_prices", "check_shops", "review_feedback"]
+    private static let checks: Set<String> = ["check_prices", "check_shops", "review_feedback", "more_sales"]
+
+    /// The card itself confirms these. A reason is different: the reply says what was learned from it.
+    private static func shownOnCard(_ action: QueuedAction) -> Bool {
+        action.type == "unlike" || (action.type == "decide" && (action.reason ?? "").isEmpty)
+    }
 
     private static func isConnection(_ error: Error) -> Bool {
         if case APIError.offline = error { return true }
@@ -245,7 +281,11 @@ final class ScoutStore: ObservableObject {
                 offline = false
                 trouble = false
                 failure = failure ?? reply.results.first(where: { !$0.ok })?.message
-                message = failure ?? reply.results.last?.message ?? "That change did not reach the scout."
+                if let failure {
+                    message = failure
+                } else if !sending.allSatisfy(Self.shownOnCard) {
+                    message = reply.results.last?.message ?? "That change did not reach the scout."
+                }
                 saveCache()
                 if extras != nil, sending.contains(where: { !["decide", "unlike", "generate"].contains($0.type) }) {
                     await loadExtras()
@@ -320,6 +360,10 @@ final class ScoutStore: ObservableObject {
 
     /// Shows a server copy without bringing back items whose answers are still waiting to send.
     private func show(_ latest: Bootstrap) {
+        guard !cardsMoving else {
+            held = latest
+            return
+        }
         var latest = latest
         for action in queue {
             switch action.type {
@@ -360,11 +404,6 @@ final class ScoutStore: ObservableObject {
         Task { await flush() }
     }
 
-    private func hide(_ card: Card) {
-        state?.suggestions.removeAll { $0.kind == card.kind && $0.id == card.id }
-        state?.sales.removeAll { $0.kind == card.kind && $0.id == card.id }
-    }
-
     private func loadCache() {
         guard let data = try? Data(contentsOf: cacheURL),
               let saved = try? JSONDecoder().decode(Cache.self, from: data) else { return }
@@ -375,8 +414,38 @@ final class ScoutStore: ObservableObject {
 
     private func saveCache() {
         try? FileManager.default.createDirectory(at: cacheURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        // Already answered, so a card still on its way out should not come back after a restart.
+        var state = state
+        state?.remove(Set(leaving.keys))
         let data = try? JSONEncoder().encode(Cache(state: state, queue: queue, extras: extras))
         try? data?.write(to: cacheURL, options: .atomic)
+    }
+}
+
+/// How a card leaves its list: it confirms the answer, then slides off.
+struct Departure {
+    var text: String
+    var symbol: String
+    var colour: Color
+    var toRight: Bool
+    var moving = false
+    var gone = false
+
+    init(_ decision: String) {
+        switch decision {
+        case "yes": (text, symbol, colour, toRight) = ("Saved to Shortlist", "bookmark.fill", ScoutTheme.accent, true)
+        case "good": (text, symbol, colour, toRight) = ("Good pick", "hand.thumbsup.fill", ScoutTheme.accent, true)
+        case "no": (text, symbol, colour, toRight) = ("Not for me", "xmark", ScoutTheme.sale, false)
+        default: (text, symbol, colour, toRight) = ("Removed", "bookmark.slash.fill", ScoutTheme.sale, false)
+        }
+    }
+}
+
+private extension Bootstrap {
+    mutating func remove(_ keys: Set<String>) {
+        suggestions.removeAll { keys.contains($0.key) }
+        sales.removeAll { keys.contains($0.key) }
+        shortlist.removeAll { keys.contains($0.key) }
     }
 }
 

@@ -873,9 +873,10 @@ function product_stock_note(array $row): string
     return '';
 }
 
-function products_on_sale(int $limit = 30): array
+/** Every reduced item that suits me and is not answered yet, best first. The Sales page shows a few at a time: see sales_set(). */
+function products_on_sale(): array
 {
-    $rows = db()->query('SELECT * FROM products WHERE on_sale = 1 ORDER BY last_seen_at DESC LIMIT 1500')->fetchAll();
+    $rows = db()->query('SELECT * FROM products WHERE on_sale = 1 ORDER BY last_seen_at DESC')->fetchAll();
     $decided = [];
     foreach (db()->query("SELECT url, title, brand FROM suggestions WHERE status IN ('yes', 'good', 'no', 'removed')") as $done) {
         $decided[url_key((string) $done['url'])] = true;
@@ -893,9 +894,8 @@ function products_on_sale(int $limit = 30): array
         $stock = (product_stock_note($a) === '' ? 0 : 1) <=> (product_stock_note($b) === '' ? 0 : 1);
         return $stock !== 0 ? $stock : ($b['score'] <=> $a['score']);
     });
-    // Show one colour of each item and a mix of brands.
+    // Show one colour of each item.
     $picked = [];
-    $perBrand = [];
     foreach ($rows as $row) {
         if (($row['currency'] && $row['currency'] !== scout_config()['currency']) || !catalog_fits_department($row)) {
             continue;
@@ -911,11 +911,6 @@ function products_on_sale(int $limit = 30): array
             $picked[$style]['other_colours'][] = ['name' => $colour ?: 'another version', 'url' => $row['url'], 'price' => $row['price']];
             continue;
         }
-        $key = suggestions_brand_key($row['brand'] ?? '');
-        if (($perBrand[$key] ?? 0) >= 2 || count($picked) >= $limit) {
-            continue;
-        }
-        $perBrand[$key] = ($perBrand[$key] ?? 0) + 1;
         $row['other_colours'] = [];
         $picked[$style] = $row;
     }

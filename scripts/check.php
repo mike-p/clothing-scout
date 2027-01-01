@@ -361,6 +361,37 @@ check('reading stops at the deadline', http_read_many(['http://127.0.0.1/1'], fn
 $direct = array_filter(glob(dirname(__DIR__) . '/includes/*.php'), fn($file) => basename($file) !== 'http.php' && preg_match('/curl_(multi_)?init|http_get_group/', (string) file_get_contents($file)));
 check('pages are only opened through http.php', array_map('basename', array_values($direct)), []);
 
+// Sales come as one set a day that ends
+db()->exec('PRAGMA foreign_keys = OFF');
+db()->exec('DELETE FROM suggestions');
+db()->exec('DELETE FROM products');
+db()->exec('PRAGMA foreign_keys = ON');
+foreach (range(1, 48) as $i) {
+    $add('set-item-' . $i, 'Setpiece' . $i . 'x Jumper', 50, ['brand' => 'Brand ' . ($i % 10)]);
+}
+$set = sales_set();
+check('set is small, with the total', [count($set['items']), $set['size'], $set['total'], $set['more']], [20, 20, 48, 28]);
+check('set mixes brands', max(array_count_values(array_column($set['items'], 'brand'))), 2);
+$firstSet = array_column($set['items'], 'id');
+check('set stays the same', array_column(sales_set()['items'], 'id'), $firstSet);
+product_decide((int) $firstSet[0], 'good');
+$left = array_column(sales_set()['items'], 'id');
+check('answering shortens the set', [count($left), array_diff($left, $firstSet)], [19, []]);
+foreach (array_slice($firstSet, 1) as $done) {
+    product_decide((int) $done, 'good');
+}
+$set = sales_set();
+check('a finished set is not refilled', [count($set['items']), $set['total'], $set['more']], [0, 28, 28]);
+check('more is asked for', action_run(['type' => 'more_sales']), 'Here are 20 more.');
+$second = array_column(sales_set()['items'], 'id');
+sales_next();
+$third = array_column(sales_set()['items'], 'id');
+check('unanswered items are not repeated', [count($third), array_intersect($second, $third)], [8, []]);
+sales_next();
+check('then they come round again', count(sales_set()['items']), 20);
+setting_set('sales_set', json_encode(['picked_at' => time() - 86400] + json_decode(setting_get('sales_set'), true)));
+check('a new day brings a new set', sales_set()['picked_at'] > time() - 60, true);
+
 // The website and app share one set of actions, rules and background jobs
 $say = function (array $action): string {
     try {

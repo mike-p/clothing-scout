@@ -18,7 +18,7 @@ A private personal shopper for clothes. It learns your style, looks across shops
 - **Checks your size.** Where a shop publishes stock by size, items sold out in your size are left out. If the size can't be confirmed, the item still appears. Shortlist items show when stock was last checked.
 - **Keeps to sensible prices.** By default nothing over £200, or £300 for jackets and coats, and dearer items rank lower. Change the limits on the Profile page.
 - **Uses your order history.** Brands, garments and colours you've kept score a little higher, and ones you often return score lower.
-- **Shows sales.** The Sales page lists reduced items that fit your style, with the same three options.
+- **Shows sales.** The Sales page picks 20 reduced items a day that fit your style, with the same three options, and says how many match in all. The set gets shorter as you answer, and you can ask for more sooner.
 - **Takes plain-English updates.** Type changes on the Profile page, such as a new size, a different price limit or a shop to try. Each update can be undone.
 
 Every item links to the shop's own page, where you buy it.

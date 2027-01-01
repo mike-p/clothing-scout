@@ -74,6 +74,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         'check_prices' => 'liked',
         'save_alert' => 'liked',
         'check_shops' => 'sales',
+        'more_sales' => 'sales',
     ][$action] ?? null;
     if ($back !== null) {
         $fields = ['type' => $action === 'add_note' ? 'note' : $action, 'apply' => ($_POST['choice'] ?? '') === 'apply', 'email' => $_POST['alert_email'] ?? ''] + $_POST;
@@ -197,11 +198,14 @@ if ($page === 'liked') {
 }
 
 if ($page === 'sales') {
-    $sales = products_on_sale();
+    $set = sales_set();
+    $sales = $set['items'];
     $report = watch_last_report();
     render_header('Sales', 'sales');
     render_flash();
-    echo '<section class="panel"><div class="row"><div><h1>Sales</h1><p>A weekly check looks for reductions. You can also run a small check now.</p></div>';
+    echo '<section class="panel"><div class="row"><div><h1>Sales</h1><p>' . h($sales
+        ? (count($sales) < $set['size'] ? count($sales) . ' left of ' . $set['size'] : count($sales) . ' picked for you') . ', from ' . $set['total'] . ' sale items that match your profile. A fresh set each day.'
+        : 'A weekly check looks for reductions. You can also run a small check now.') . '</p></div>';
     echo '<form method="post" data-busy="Checking shops…"><input type="hidden" name="csrf" value="' . h(csrf_token()) . '"><input type="hidden" name="action" value="check_shops"><button type="submit">Check shops now</button></form></div>';
     if ($report) {
         echo '<ul class="report">';
@@ -211,7 +215,7 @@ if ($page === 'sales') {
         echo '</ul>';
     }
     echo '</section>';
-    if (!$sales) {
+    if (!$sales && !$set['more']) {
         echo '<p class="empty">No sale matches stored yet. Check shops to look for reductions.</p>';
     } else {
         echo '<div class="grid">';
@@ -219,6 +223,10 @@ if ($page === 'sales') {
             render_product_card($item, decision_form('product_id', (int) $item['id']));
         }
         echo '</div>';
+        if ($set['more']) {
+            echo '<section class="panel"><h2>' . ($sales ? 'That&rsquo;s today&rsquo;s set' : 'All done for today') . '</h2><p>' . h($set['more'] . ' more sale item' . ($set['more'] === 1 ? ' matches' : 's match') . ' your profile. There is a fresh set tomorrow, or you can see more now.') . '</p>';
+            echo '<form method="post"><input type="hidden" name="csrf" value="' . h(csrf_token()) . '"><input type="hidden" name="action" value="more_sales"><button type="submit" class="secondary">Show ' . min(SALES_SET_SIZE, $set['more']) . ($sales ? ' different ones' : ' more') . '</button></form></section>';
+        }
     }
     render_footer();
     exit;

@@ -84,6 +84,7 @@ require_once __DIR__ . '/notes.php';
 require_once __DIR__ . '/shops.php';
 require_once __DIR__ . '/catalog.php';
 require_once __DIR__ . '/listing.php';
+require_once __DIR__ . '/sales.php';
 require_once __DIR__ . '/sizes.php';
 require_once __DIR__ . '/history.php';
 require_once __DIR__ . '/prices.php';

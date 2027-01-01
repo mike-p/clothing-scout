@@ -11,11 +11,33 @@ struct ScreenTitle: View {
             .accessibilityAddTraits(.isHeader)
             .listRowBackground(Color.clear)
             .listRowSeparator(.hidden)
-            .listRowInsets(EdgeInsets(top: 8, leading: 0, bottom: 4, trailing: 0))
+            .rowSpacing(top: 8, bottom: 4)
+    }
+}
+
+private struct RowMarginKey: EnvironmentKey { static let defaultValue: CGFloat = 0 }
+
+extension EnvironmentValues {
+    /// Space at each side of a row, for lists whose rows run to the edges of the screen.
+    var rowMargin: CGFloat {
+        get { self[RowMarginKey.self] }
+        set { self[RowMarginKey.self] = newValue }
+    }
+}
+
+private struct RowSpacing: ViewModifier {
+    @Environment(\.rowMargin) private var margin
+    let top: CGFloat
+    let bottom: CGFloat
+
+    func body(content: Content) -> some View {
+        content.listRowInsets(EdgeInsets(top: top, leading: margin, bottom: bottom, trailing: margin))
     }
 }
 
 extension View {
+    func rowSpacing(top: CGFloat, bottom: CGFloat) -> some View { modifier(RowSpacing(top: top, bottom: bottom)) }
+
     func scoutList() -> some View {
         scrollContentBackground(.hidden)
             .background(ScoutTheme.bg)
@@ -31,7 +53,7 @@ extension View {
             .clipShape(RoundedRectangle(cornerRadius: 16))
             .listRowBackground(Color.clear)
             .listRowSeparator(.hidden)
-            .listRowInsets(EdgeInsets(top: 6, leading: 0, bottom: 6, trailing: 0))
+            .rowSpacing(top: 6, bottom: 6)
     }
 
     /// A screen opened from Profile, with a back button.
@@ -140,7 +162,7 @@ struct WorkButton: View {
         .disabled(waiting)
         .listRowBackground(Color.clear)
         .listRowSeparator(.hidden)
-        .listRowInsets(EdgeInsets(top: 6, leading: 0, bottom: 6, trailing: 0))
+        .rowSpacing(top: 6, bottom: 6)
     }
 }
 

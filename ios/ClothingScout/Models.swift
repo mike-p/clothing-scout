@@ -18,6 +18,9 @@ struct Card: Codable, Identifiable, Hashable {
     var otherColours: [OtherColour]
     var stockNote: String
 
+    /// Ids can repeat between lists, so this includes which list it is from.
+    var key: String { "\(kind)-\(id)" }
+
     var label: String {
         if !retailer.isEmpty && !brand.isEmpty && retailer.localizedCaseInsensitiveContains(brand) == false && brand.localizedCaseInsensitiveContains(retailer) == false {
             return "\(brand) at \(retailer)"
@@ -189,6 +192,7 @@ struct Bootstrap: Codable {
     var status: ScoutStatus
     var suggestions: [Card]
     var sales: [Card]
+    var salesSet: SalesSet?
     var shortlist: [Card]
     var profile: ProfileState
     var tweaks: [Tweak]
@@ -197,6 +201,20 @@ struct Bootstrap: Codable {
     enum CodingKeys: String, CodingKey {
         case claude, status, suggestions, sales, shortlist, profile, tweaks, feedback
         case savedAt = "saved_at"
+        case salesSet = "sales_set"
+    }
+}
+
+/// How many sale items today's set started with, and how many match in all.
+struct SalesSet: Codable, Equatable {
+    var size: Int
+    var total: Int
+    var more: Int
+    var pickedAt: Int
+
+    enum CodingKeys: String, CodingKey {
+        case size, total, more
+        case pickedAt = "picked_at"
     }
 }
 
