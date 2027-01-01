@@ -303,7 +303,7 @@ function tweaks_review_run(string $id): void
             job_log_failure('feedback review', (string) setting_get('last_claude_error', '') ?: 'Claude did not return a usable answer.');
         }
     } catch (Throwable $e) {
-        job_log_failure('feedback review', job_error_detail($e));
+        job_log_failure('feedback review', job_error_detail($e), $e);
         $job['state'] = 'failed';
     }
     setting_set('tweak_job', json_encode($job));

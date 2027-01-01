@@ -201,6 +201,7 @@ SQL);
     db_add_column($pdo, 'suggestions', 'seen_price', 'REAL');
     db_add_column($pdo, 'suggestions', 'alerted_price', 'REAL');
     db_add_column($pdo, 'products', 'sizes_json', 'TEXT');
+    db_add_column($pdo, 'products', 'stock_checked_at', 'TEXT');
     db_add_column($pdo, 'products', 'check_status', "TEXT NOT NULL DEFAULT ''");
     db_add_column($pdo, 'products', 'check_tried_at', 'TEXT');
     db_add_column($pdo, 'products', 'category', 'TEXT');

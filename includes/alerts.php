@@ -17,15 +17,19 @@ function alert_send(string $subject, string $body): bool
     $host = preg_replace('/^www\.|:\d+$/', '', strtolower((string) ($_SERVER['HTTP_HOST'] ?? '')));
     $from = (string) (scout_config()['alert_from'] ?? '') ?: 'clothing-scout@' . $host;
     if (!filter_var($from, FILTER_VALIDATE_EMAIL)) {
-        error_log('Price alert not sent: set alert_from in config.php.');
+        job_log_failure('email', 'Not sent: set alert_from in config.php.');
         return false;
     }
-    return mail($to, $subject, chunk_split(base64_encode($body)), [
+    $sent = mail($to, $subject, chunk_split(base64_encode($body)), [
         'From' => 'Clothing scout <' . $from . '>',
         'MIME-Version' => '1.0',
         'Content-Type' => 'text/plain; charset=UTF-8',
         'Content-Transfer-Encoding' => 'base64',
     ]);
+    if (!$sent) {
+        job_log_failure('email', 'The server did not accept the email: ' . $subject);
+    }
+    return $sent;
 }
 
 /** Save the address, or clear it. Returns a message for the page. */

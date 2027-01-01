@@ -158,10 +158,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
     if ($action === 'check_prices') {
         @set_time_limit(90);
-        $updated = watch_recheck_saved(20, 3600);
-        $drops = shortlist_new_drops();
-        flash_set($drops ? ($drops === 1 ? 'One item has come down.' : $drops . ' items have come down.')
-            : ($updated ? 'Prices checked. No new reductions.' : 'No prices were updated. They may have been checked in the last hour, or the shops could not be read.'));
+        flash_set(watch_prices_now());
         scout_redirect('liked');
     }
 
@@ -171,12 +168,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 
     if ($action === 'check_shops') {
-        $report = watch_run_batch(6, 30);
-        $bits = [];
-        foreach ($report as $row) {
-            $bits[] = $row['shop'] . ': ' . $row['status'];
-        }
-        flash_set($bits ? implode(' · ', $bits) : 'No shops to check yet. Add brands on your Profile.');
+        flash_set(watch_shops_now());
         scout_redirect('sales');
     }
 }
@@ -295,9 +287,19 @@ if ($page === 'sales') {
     exit;
 }
 
+if ($page === 'shops') {
+    render_header('Shops', 'shops');
+    render_flash();
+    render_shop_directory(shop_directory());
+    render_footer();
+    exit;
+}
+
 if ($page === 'feedback') {
     $filter = (string) ($_GET['show'] ?? '');
     $filter = isset(FEEDBACK_LABELS[$filter]) ? $filter : null;
+    $newErrors = errors_new_count();
+    errors_mark_seen();
     render_header('Feedback', 'feedback');
     render_flash();
     render_tweaks();
@@ -326,14 +328,7 @@ if ($page === 'feedback') {
         echo '<li>' . h(str_replace(':', ': ', $pref['tag'])) . ' · ' . h(number_format((float) $pref['score'], 1)) . '</li>';
     }
     echo '</ul></details>';
-    $failures = json_decode((string) setting_get('job_failures', '[]'), true) ?: [];
-    if ($failures) {
-        echo '<details><summary>Recent errors</summary><ul class="list">';
-        foreach ($failures as $failure) {
-            echo '<li>' . h(date('j M H:i', (int) strtotime((string) $failure['at'])) . ' · ' . $failure['job']) . ' <span class="reason">' . h($failure['detail']) . '</span></li>';
-        }
-        echo '</ul></details>';
-    }
+    render_errors(errors_recent(), $newErrors > 0);
     echo '</section>';
     render_footer();
     exit;
@@ -377,16 +372,6 @@ if ($page === 'profile') {
                 echo '<br><span class="reason">' . h($note['interpretation']) . '</span>';
             }
             echo '</li>';
-        }
-        echo '</ul></section>';
-    }
-
-    $explore = discover_queue();
-    if ($explore) {
-        echo '<section class="panel"><h2>Brands to explore</h2><ul class="list">';
-        foreach ($explore as $near) {
-            $nearUrl = safe_link($near['url'] ?? '');
-            echo '<li><strong>' . ($nearUrl ? '<a href="' . h($nearUrl) . '" target="_blank" rel="noopener noreferrer">' . h($near['brand']) . '</a>' : h($near['brand'])) . '</strong> ' . h($near['why'] ?? '') . '</li>';
         }
         echo '</ul></section>';
     }

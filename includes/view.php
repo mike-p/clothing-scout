@@ -57,6 +57,7 @@ function render_header(string $title, string $active = ''): void
         'suggestions' => 'Suggestions',
         'sales' => 'Sales',
         'liked' => 'Shortlist',
+        'shops' => 'Shops',
         'feedback' => 'Feedback',
         'profile' => 'Profile',
     ];
@@ -105,6 +106,12 @@ function render_header(string $title, string $active = ''): void
         } elseif ($error !== '') {
             echo '<p class="notice">' . h($error) . ' Basic matching was used instead.</p>';
         }
+        $new = $active === 'feedback' ? 0 : errors_new_count();
+        $weekly = watch_weekly_status();
+        $alerts = array_filter([$new ? ($new === 1 ? 'Something failed' : $new . ' things failed') . ' since you last looked.' : '', $weekly['problem'] ? $weekly['text'] : '']);
+        if ($alerts && $active !== 'feedback') {
+            echo '<p class="notice">' . h(implode(' ', $alerts)) . ' <a href="' . h(scout_url('feedback')) . '#errors">See what happened</a></p>';
+        }
     }
 }
 
@@ -148,7 +155,7 @@ function decision_form(string $field, int $id): string
 function render_product_card(array $item, string $extra = ''): void
 {
     $url = h(safe_link($item['url'] ?? ''));
-    $image = safe_link($item['image_url'] ?? '');
+    $image = photo_link($item['image_url'] ?? '');
     $title = (string) ($item['title'] ?? 'Untitled');
     $brand = (string) ($item['brand'] ?? '');
     $retailer = (string) ($item['retailer'] ?? '');
@@ -285,4 +292,24 @@ function render_feedback_row(array $row): void
     }
     echo '</select></label><label>Reason for Not for me<input name="reason" maxlength="500" value="' . h($row['decision'] === 'no' ? (string) $row['reason'] : '') . '"></label><button type="submit">Save</button></form></details>';
     echo form_start('undo_feedback') . '<input type="hidden" name="feedback_id" value="' . $id . '"><button class="secondary small" type="submit">Undo</button></form></td></tr>';
+}
+
+function render_errors(array $entries, bool $open): void
+{
+    echo '<details id="errors"' . ($open ? ' open' : '') . '><summary>Recent errors</summary><p class="reason">' . h(watch_weekly_status()['text']) . '</p>';
+    if (!$entries) {
+        echo '<p class="reason">Nothing has gone wrong.</p></details>';
+        return;
+    }
+    echo '<ul class="list">';
+    foreach ($entries as $entry) {
+        $label = date('j M H:i:s', (int) strtotime((string) $entry['at'])) . ' · ' . $entry['job'] . (($entry['kind'] ?? '') === 'warning' ? ' · warning' : '');
+        echo '<li>' . h($label) . ' <span class="reason">' . h($entry['detail']) . '</span>';
+        $more = array_merge(!empty($entry['request']) ? ['Request: ' . $entry['request']] : [], $entry['trace'] ?? []);
+        if ($more) {
+            echo '<details class="trace"><summary>Details</summary><pre>' . h(implode("\n", $more)) . '</pre></details>';
+        }
+        echo '</li>';
+    }
+    echo '</ul></details>';
 }

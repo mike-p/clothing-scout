@@ -1,6 +1,6 @@
 # Clothing scout design system
 
-This is the current look of the website and the iPhone app. Use it as the starting point for design work. The website styles live in `assets/app.css`. The app currently uses standard iPhone controls and has not yet taken on the website palette.
+This is the current look of the website and the iPhone app. Use it as the starting point for design work. The website styles live in `assets/app.css`. The app uses the same palette and fonts, set in `ios/ClothingScout/Theme.swift`.
 
 ## Shared idea
 
@@ -30,7 +30,7 @@ The same decisions appear on both:
 | Score down | `#f6e7e2` on `--sale` | Preference went down |
 | Missing photo | `#eee7dc` | Placeholder when a shop has no image |
 
-The iPhone app does not use these colours yet. It uses the system background, system blue for main buttons, and grey secondary text.
+The iPhone app uses the same colours.
 
 ## Type
 
@@ -45,11 +45,8 @@ Website:
 
 iPhone app:
 
-- System font
-- Large title on login and lock
-- Headline for the item name
-- Caption for the brand
-- Subheadline for the price and the scout's reason
+- Gelasio for titles and item names
+- PT Sans for everything else
 
 ## Space and shape
 
@@ -63,17 +60,19 @@ iPhone app:
 - Panel padding: 20px, 16px on a narrow screen
 - Main page padding: 28px top, 64px bottom
 
-The app uses a plain list, 8px vertical padding on each item, and a 220px photo.
+The app uses the same 16px card. Photos sit whole in a 4:5 frame on white, so nothing is trimmed.
 
 ## Website components
 
-**Header.** Sticky cream bar. Brand on the left. Navigation: Suggestions, Sales, Shortlist, Feedback, Profile, Log out. The current page is ink; the others are muted. A red count badge marks new suggestions, price drops, or tweaks. A green dot means a search is running.
+**Header.** Sticky cream bar. Brand on the left. Navigation: Suggestions, Sales, Shortlist, Shops, Feedback, Profile, Log out. The current page is ink; the others are muted. A red count badge marks new suggestions, price drops, or tweaks. A green dot means a search is running.
 
 **Item card.** Photo, brand line, sale or new-idea badge, title, price, struck-through previous price, price-drop note, scout reason, other sale colours, then a shop link. Save to buy is the full-width green button. Good pick and Not for me sit side by side as outlined buttons. Not for me opens an optional reason field and a Send button.
 
 **Buttons.** Primary is green with white text. Secondary is transparent with an ink outline. Shop link is an outlined green pill that fills green on hover.
 
 **Forms.** Labels sit above fields. Fields are white with a warm border. Setup and profile use a single column, narrow on the login page.
+
+**Shops.** Every shop the scout knows, grouped by how it is used: followed brands, followed multi-brand shops, brands found at other shops, new finds, coming up, could not be read, and hidden. Pills at the top jump to each group. Shops sit in a plain grid with a hairline above each: name, counts, then the last check.
 
 **Feedback.** A table of past answers, learned changes, and suggested tweaks. On a narrow screen each row becomes a stacked block. A tweak is a bordered note with Apply or Keep for later, and Dismiss.
 
@@ -83,17 +82,23 @@ The app uses a plain list, 8px vertical padding on each item, and a 220px photo.
 
 **Sign in and lock.** Title, one line of explanation, password field or Face ID button.
 
-**Tabs.** Suggestions, Sales, Shortlist, Feedback, Profile. Counts appear as system badges.
+**Tabs.** Suggestions, Sales, Shortlist, Shops, Profile. Counts appear as system badges. Feedback opens from Profile, whose badge counts new tweaks and errors.
+
+**Loading.** A search shows a green card with a spinner, and card outlines that fade gently when the list is empty. Other screens show a spinner and Loading, or Try again if they fail.
+
+**Messages.** A dark bar above the tabs says what the last change did, then goes after five seconds.
 
 **Item row.** Photo, brand, title, price, previous price, price drop, reason, other colours, shop link, then the same three buttons. Not for me opens an optional reason and Send.
 
 **Swipes on Suggestions and Sales.** Keep the buttons. Swipe left to right to Save to buy. Swipe right to left to Not for me, which opens the optional reason.
 
-**Shortlist.** Same item row, with Remove.
+**Sales and Shortlist.** Check shops now or Check prices now sits above the items. Shortlist items have Remove, and a row sets the price-drop email.
 
-**Feedback.** Suggested tweaks with Apply or Keep for later, and Dismiss. Below that, every response from the website: the item, the decision, the reason, what the scout learned, and the score changes.
+**Shops.** The website's groups, each shop opening in the browser.
 
-**Profile.** Style summary, saved brief, a note field, and Sign out.
+**Feedback.** Suggested tweaks with Apply or Keep for later, and Dismiss. Below that, every response from the website: the item, the decision, the reason, what the scout learned, the score changes, and Correct and Undo.
+
+**Profile.** Links to Feedback, Brands, Your updates, Preference scores, Wardrobe history and Recent errors, then the update field, the brief, and Sign out.
 
 **Offline.** A line at the top of a list when the phone is offline or still sending saved changes.
 
@@ -109,5 +114,5 @@ The app uses a plain list, 8px vertical padding on each item, and a 220px photo.
 
 - Website colour, type, and spacing: `assets/app.css`
 - Website page structure: `includes/view.php` and `index.php`
-- iPhone screens: `ios/ClothingScout/RootView.swift`
+- iPhone screens: `RootView.swift`, `ShopsView.swift`, `ProfileView.swift` and `Loading.swift` in `ios/ClothingScout`
 - This file: update it when the look changes, so the website and the app stay in step

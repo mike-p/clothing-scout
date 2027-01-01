@@ -72,6 +72,8 @@ function scout_data_dir(): string
     return $dir;
 }
 
+require_once __DIR__ . '/errors.php';
+errors_install();
 require_once __DIR__ . '/http.php';
 require_once __DIR__ . '/db.php';
 require_once __DIR__ . '/auth.php';
@@ -92,7 +94,9 @@ require_once __DIR__ . '/alerts.php';
 require_once __DIR__ . '/feedback.php';
 require_once __DIR__ . '/api.php';
 require_once __DIR__ . '/watch.php';
+require_once __DIR__ . '/stockists.php';
 require_once __DIR__ . '/view.php';
+require_once __DIR__ . '/directory.php';
 
 scout_data_dir();
 db();

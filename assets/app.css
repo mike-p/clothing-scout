@@ -129,6 +129,12 @@ button.small { padding: 6px 12px; font-size: 14px; }
 .row-actions summary { cursor: pointer; margin-bottom: 8px; }
 .row-actions form { margin: 8px 0; }
 .scores { columns: 2 240px; }
+details > summary { cursor: pointer; }
+.trace pre { margin: 6px 0; padding: 10px; border-radius: 10px; background: var(--bg); font-size: 13px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.shop-group, #errors { scroll-margin-top: 80px; }
+.shops { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 0 24px; }
+.shops li { display: grid; align-content: start; gap: 2px; padding: 12px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+.shops .reason { font-size: 15px; }
 @media (max-width: 700px) {
   .feedback-table thead { display: none; }
   .feedback-table, .feedback-table tbody, .feedback-table tr, .feedback-table td { display: block; width: 100%; }

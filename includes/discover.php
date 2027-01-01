@@ -2,6 +2,138 @@
 
 declare(strict_types=1);
 
+/** Days to wait before trying a shop again after its first, second and third failure. */
+const DISCOVER_RETRY_DAYS = [1, 3, 7];
+
+/** What happened with each new shop, newest first. Shops with a retry_at will be tried again. */
+function discover_log(): array
+{
+    $log = json_decode((string) setting_get('explore_log', '[]'), true);
+    return is_array($log) ? $log : [];
+}
+
+function discover_log_save(array $log): void
+{
+    uasort($log, fn($a, $b) => strcmp((string) $b['at'], (string) $a['at']));
+    // Shops still waiting for another try are kept however old the record is.
+    $keep = array_slice($log, 0, 150, true) + array_filter($log, fn($entry) => $entry['retry_at'] !== null);
+    setting_set('explore_log', json_for_prompt($keep));
+}
+
+/** Count a try before reading the shop, so a search that stops half way does not lose it. */
+function discover_start(array $place, bool $checked = true): void
+{
+    $log = discover_log();
+    $key = tag_normalise('brand:' . $place['brand']);
+    $tries = (int) ($log[$key]['tries'] ?? 0) + 1;
+    $days = DISCOVER_RETRY_DAYS[$tries - 1] ?? null;
+    $log[$key] = [
+        'brand' => $place['brand'],
+        'url' => $place['url'],
+        'why' => $place['why'] ?? '',
+        'checked' => $checked,
+        'tries' => $tries,
+        'at' => now_iso(),
+        'result' => 'The search stopped before this shop was read',
+        'retry_at' => $days === null ? null : gmdate('c', time() + $days * 86400),
+    ];
+    discover_log_save($log);
+}
+
+function discover_finish(string $brand, string $result, bool $retry): void
+{
+    $log = discover_log();
+    $key = tag_normalise('brand:' . $brand);
+    if (!isset($log[$key])) {
+        return;
+    }
+    $log[$key]['result'] = $result;
+    if (!$retry) {
+        $log[$key]['retry_at'] = null;
+    }
+    discover_log_save($log);
+}
+
+/** Shops whose wait is over, longest waiting first. */
+function discover_due(): array
+{
+    $due = array_filter(discover_log(), fn($entry) => $entry['retry_at'] !== null && $entry['retry_at'] <= now_iso() && !brand_find((string) $entry['brand']));
+    uasort($due, fn($a, $b) => strcmp((string) $a['retry_at'], (string) $b['retry_at']));
+    return array_values($due);
+}
+
+function discover_status_text(int $status): string
+{
+    return match (true) {
+        $status === 0 => 'did not answer',
+        $status === 429 => 'said there were too many visits',
+        in_array($status, [401, 403], true) => 'refused the visit',
+        in_array($status, [404, 410], true) => 'has no page at that address',
+        default => 'answered with error ' . $status,
+    };
+}
+
+/** Keep places whose address belongs to the named shop. The rest are recorded, and retried if the problem may pass. */
+function discover_verify(array $places): array
+{
+    $pages = http_get_many(array_column($places, 'url'), 6);
+    $verified = [];
+    foreach ($places as $place) {
+        $page = $pages[$place['url']] ?? ['ok' => false, 'status' => 0, 'url' => $place['url'], 'body' => ''];
+        // This also accepts a real shop that refuses automated visits, when its address matches its name.
+        if (shop_page_matches_brand($page, $place['brand'])) {
+            $verified[] = $place;
+            continue;
+        }
+        discover_start($place, false);
+        if ($page['ok']) {
+            discover_finish($place['brand'], 'The page at that address does not mention this shop', false);
+        } else {
+            discover_finish($place['brand'], 'The shop ' . discover_status_text((int) $page['status']), !in_array($page['status'], [404, 410], true));
+        }
+    }
+    return $verified;
+}
+
+/**
+ * Once only: shops tried before results were recorded were dropped for good if anything went wrong.
+ * Those with a known address are tried again, and Claude may suggest the others again.
+ */
+function discover_recover_lost(): void
+{
+    if (setting_get('explore_log') !== null) {
+        return;
+    }
+    $read = [];
+    foreach (db()->query('SELECT DISTINCT brand, retailer FROM products')->fetchAll() as $row) {
+        $read[suggestions_brand_key($row['brand'])] = true;
+        $read[suggestions_brand_key($row['retailer'])] = true;
+    }
+    // Some shops are saved under their web address instead of their name.
+    foreach (db()->query('SELECT url FROM products UNION SELECT url FROM shops')->fetchAll() as $row) {
+        $read[suggestions_brand_key(explode('.', suggestions_shop_host($row))[0])] = true;
+    }
+    foreach (discover_queue() as $place) {
+        $read[suggestions_brand_key($place['brand'])] = true;
+    }
+    $log = [];
+    $tried = [];
+    foreach (json_decode((string) setting_get('explore_tried', '[]'), true) ?: [] as $name) {
+        if (isset($read[suggestions_brand_key($name)]) || brand_find($name)) {
+            $tried[] = $name;
+            continue;
+        }
+        $url = shop_known_urls()[mb_strtolower($name)] ?? '';
+        if ($url !== '') {
+            $tried[] = $name;
+            $log[tag_normalise('brand:' . $name)] = ['brand' => $name, 'url' => $url, 'why' => '', 'checked' => true, 'tries' => 0,
+                'at' => now_iso(), 'result' => 'Nothing was saved last time', 'retry_at' => now_iso()];
+        }
+    }
+    setting_set('explore_tried', json_encode($tried));
+    discover_log_save($log);
+}
+
 /** Brands and shops waiting to be explored. */
 function discover_queue(): array
 {
@@ -42,19 +174,13 @@ function discover_refill(): array
         }
         $tried[] = $name;
         $url = shop_known_urls()[mb_strtolower($name)] ?? safe_link($place['url'] ?? '');
-        if ($url !== '' && is_public_url($url)) {
+        if ($url !== '') {
             $places[$url] = ['brand' => $name, 'url' => $url, 'why' => mb_substr(trim((string) ($place['why'] ?? '')), 0, 160)];
         }
     }
     setting_set('explore_tried', json_encode(array_slice($tried, -150)));
 
-    $verified = [];
-    foreach (http_get_many(array_keys($places), 6) as $url => $page) {
-        if ($page['ok'] && shop_page_matches_brand($page, $places[$url]['brand'])) {
-            $verified[] = $places[$url];
-        }
-    }
-    $queue = array_merge(discover_queue(), $verified);
+    $queue = array_merge(discover_queue(), discover_verify(array_values($places)));
     setting_set('explore_queue', json_for_prompt($queue));
     return $queue;
 }
@@ -63,13 +189,20 @@ function discover_refill(): array
 function discover_nearby_brands(int $count = 4): int
 {
     style_ensure();
+    discover_recover_lost();
     $queue = discover_queue();
-    if (count($queue) < $count && claude_available()) {
+    $due = discover_due();
+    if (count($queue) + count($due) < $count && claude_available()) {
         $queue = discover_refill();
     }
+    // Up to half the places go to shops that failed before, or more when there are few new ones.
+    $again = array_slice($due, 0, max(intdiv($count, 2), $count - count($queue)));
+    $unchecked = array_filter($again, fn($place) => empty($place['checked']));
+    $again = array_merge(array_filter($again, fn($place) => !empty($place['checked'])), $unchecked ? discover_verify(array_values($unchecked)) : []);
     $picked = [];
-    foreach (array_splice($queue, 0, $count) as $place) {
+    foreach (array_merge($again, array_splice($queue, 0, max(0, $count - count($again)))) as $place) {
         $picked[rtrim($place['url'], '/')] = $place['brand'];
+        discover_start($place);
     }
     setting_set('explore_queue', json_for_prompt($queue));
 
@@ -78,7 +211,10 @@ function discover_nearby_brands(int $count = 4): int
         $feeds[$url . '/products.json?limit=150'] = $url;
     }
     $saved = 0;
-    $store = function (array $rows) use (&$saved) {
+    $found = array_fill_keys(array_keys($picked), 0);
+    $keptBy = $found;
+    $problem = [];
+    $store = function (string $from, array $rows) use (&$saved, &$found, &$keptBy) {
         $kept = 0;
         $perBrand = [];
         $multi = (bool) array_filter($rows, fn($r) => !empty($r['retailer']));
@@ -99,6 +235,8 @@ function discover_nearby_brands(int $count = 4): int
             $kept++;
         }
         $saved += $kept;
+        $found[$from] += count($rows);
+        $keptBy[$from] += $kept;
     };
     $html = [];
     foreach (http_get_many(array_keys($feeds), 8) as $feed => $page) {
@@ -108,7 +246,10 @@ function discover_nearby_brands(int $count = 4): int
             $html[$url . '/'] = $picked[$url];
             continue;
         }
-        if (catalog_shopify_currency($url) !== scout_config()['currency']) {
+        $currency = catalog_shopify_currency($url);
+        if ($currency !== scout_config()['currency']) {
+            discover_finish($picked[$url], 'Prices are in ' . $currency, false);
+            unset($found[$url]);
             continue;
         }
         $rows = [];
@@ -118,13 +259,17 @@ function discover_nearby_brands(int $count = 4): int
                 $rows[] = $row;
             }
         }
-        $store(catalog_mark_retailer($rows));
+        $store($url, catalog_mark_retailer($rows));
     }
-    foreach (http_get_many(array_keys($html), 8) as $url => $page) {
+    $homes = http_get_many(array_keys($html), 8);
+    foreach ($html as $url => $name) {
+        $from = rtrim($url, '/');
+        $page = $homes[$url] ?? ['ok' => false, 'status' => 0];
         if (!$page['ok']) {
+            $problem[$from] = (int) $page['status'];
             continue;
         }
-        $shop = ['url' => $url, 'name' => $html[$url]];
+        $shop = ['url' => $url, 'name' => $name];
         $rows = array_filter(catalog_products_from_listing($shop, $page['url'], $page['body']), fn($r) => $r['price'] !== null);
         if (count($rows) < 6) {
             $more = catalog_browse_link($page['body']);
@@ -133,10 +278,23 @@ function discover_nearby_brands(int $count = 4): int
                 $listing = http_get($moreUrl, 8);
                 if ($listing['ok']) {
                     $rows = array_merge($rows, catalog_products_from_listing($shop, $listing['url'], $listing['body']));
+                } else {
+                    $problem[$from] = (int) $listing['status'];
                 }
             }
         }
-        $store($rows);
+        $store($from, $rows);
+    }
+    foreach ($found as $url => $count) {
+        if ($keptBy[$url] > 0) {
+            discover_finish($picked[$url], $keptBy[$url] . ' items saved', false);
+        } elseif ($count > 0) {
+            discover_finish($picked[$url], 'Nothing there suited your brief, sizes or prices', true);
+        } elseif (isset($problem[$url])) {
+            discover_finish($picked[$url], 'The shop ' . discover_status_text($problem[$url]), true);
+        } else {
+            discover_finish($picked[$url], 'The shop opened but no products could be read', true);
+        }
     }
     return $saved;
 }

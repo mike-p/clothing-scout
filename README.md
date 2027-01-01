@@ -15,7 +15,7 @@ A private personal shopper for clothes. It learns your style, looks across shops
 - **Forgives old opinions.** Preferences fade over time, so a brand you turned down can come back months later. You can still hide a brand for good on the Profile page.
 - **Watches your Shortlist.** Saved items are checked for further price drops. A badge on the Shortlist tab shows when something has got cheaper since you saved it.
 - **Emails you about price drops.** Add your address on the Shortlist page. You only get an email when something has come down.
-- **Checks your size.** Where a shop publishes stock by size, items sold out in your size are left out. If the size can't be confirmed, the item still appears.
+- **Checks your size.** Where a shop publishes stock by size, items sold out in your size are left out. If the size can't be confirmed, the item still appears. Shortlist items show when stock was last checked.
 - **Keeps to sensible prices.** By default nothing over £200, or £300 for jackets and coats, and dearer items rank lower. Change the limits on the Profile page.
 - **Uses your order history.** Brands, garments and colours you've kept score a little higher, and ones you often return score lower.
 - **Shows sales.** The Sales page lists reduced items that fit your style, with the same three options.
@@ -49,7 +49,13 @@ Add your Claude key to `config.php` as `anthropic_api_key`.
 
 Run `php scripts/check.php` to check the core rules. It uses a throwaway database and doesn't call Claude. Deploying runs these checks first.
 
-If a background search or a Claude request fails, the reason is listed under **Recent errors** at the bottom of the Feedback page.
+## When something fails
+
+Crashes, failed searches, Claude and email failures, and warnings are saved in `data/errors.log`, wherever they happen: a web page, a request from the phone app, a background search or the weekly check. Each entry shows what was asked for and the path through the code. Passwords, tokens and form contents are left out.
+
+The latest 50 are under **Recent errors** at the bottom of the Feedback page, along with when the weekly check last ran. Every page shows a notice if something has failed since you last looked, or if the weekly check is overdue. The file is kept to about 2 MB.
+
+The Shops page shows which shops could not be read, and when the scout will try again. H&M, Uniqlo, New Balance and Buzz Rickson's are never visited, because their own sites cannot be read. The scout looks for those brands at multi-brand shops instead. The list is `SHOPS_NOT_READ` in `includes/stockists.php`.
 
 ## Claude usage limit
 
@@ -63,7 +69,7 @@ Claude disconnects itself after 40 requests in an hour, or 120 requests, 45 web 
 
 The live app is at [https://mike-p.co.uk/clothing-scout/](https://mike-p.co.uk/clothing-scout/).
 
-The iPhone app uses the same site. It signs in with your scout password, then unlocks with Face ID. It keeps the last copy of Suggestions, Sales, Shortlist and Profile, and sends saved answers when the phone is back online. Open `ios/ClothingScout.xcodeproj` in Xcode to install it. Xcode is required.
+The iPhone app uses the same site. It signs in with your scout password, then unlocks with Face ID. It has the same pages and actions as the website: Shops has its own tab, and Feedback, Brands, updates, preference scores, wardrobe history and recent errors open from Profile. It keeps the last copy of each page, and sends saved answers when the phone is back online. Open `ios/ClothingScout.xcodeproj` in Xcode to install it. Xcode is required.
 
 1. Copy `.deploy.env.example` to `.deploy.env` and fill in the SFTP login.
 2. Upload with `python3 scripts/deploy-sftp.py`.

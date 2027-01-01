@@ -33,6 +33,12 @@ function safe_link(mixed $url): string
     return preg_match('#^https?://#i', $url) ? $url : '';
 }
 
+/** Photo address for the app and website. iPhones refuse plain http, and shops serve the same photo securely. */
+function photo_link(mixed $url): string
+{
+    return (string) preg_replace('#^http://#i', 'https://', safe_link($url));
+}
+
 function http_get_handle(string $url, int $timeout): CurlHandle
 {
     $ch = curl_init($url);
@@ -56,12 +62,24 @@ function http_get_handle(string $url, int $timeout): CurlHandle
     return $ch;
 }
 
+/** Most pages to open at once. The live server stops a request that opens many more. */
+const HTTP_AT_ONCE = 8;
+
 function http_get_many(array $urls, int $timeout = 10): array
+{
+    $out = [];
+    foreach (array_chunk(array_values(array_unique($urls)), HTTP_AT_ONCE) as $group) {
+        $out += http_get_group($group, $timeout);
+    }
+    return $out;
+}
+
+function http_get_group(array $urls, int $timeout): array
 {
     $multi = curl_multi_init();
     $handles = [];
-    foreach (array_unique($urls) as $url) {
-        if (!is_public_url($url)) {
+    foreach ($urls as $url) {
+        if (!is_public_url($url) || shop_not_read($url)) {
             continue;
         }
         $handles[$url] = http_get_handle($url, $timeout);
@@ -94,6 +112,9 @@ function http_get(string $url, int $timeout = 18): array
 {
     if (!is_public_url($url)) {
         return ['ok' => false, 'status' => 0, 'url' => $url, 'type' => '', 'body' => '', 'error' => 'Invalid URL'];
+    }
+    if (shop_not_read($url)) {
+        return ['ok' => false, 'status' => 403, 'url' => $url, 'type' => '', 'body' => '', 'error' => 'This shop is not read'];
     }
     $ch = http_get_handle($url, $timeout);
 

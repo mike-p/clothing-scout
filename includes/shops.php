@@ -74,6 +74,11 @@ function shop_known_urls(): array
         'rivet and hide' => 'https://rivetandhide.com/gbp/',
         'son of a stag' => 'https://sonofastag.com/',
         'carhartt wip' => 'https://www.carhartt-wip.com/',
+        'heresy' => 'https://heresy.ltd/',
+        "howlin'" => 'https://howlinknitwear.com/en-uk',
+        'country of origin' => 'https://originknitwear.com/',
+        'kafka mercantile' => 'https://www.kafkamercantile.com/uk/',
+        'yarmouth oilskins' => 'https://yarmouthoilskins.com/',
     ];
 }
 

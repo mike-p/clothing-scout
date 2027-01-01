@@ -185,6 +185,40 @@ tweak_decide(1, true);
 tweak_decide(1, true);
 check('tweak applies once', $near(preference_effective('brand:folk')), 1.0);
 
+// New shops
+$place = fn(string $name) => ['brand' => $name, 'url' => 'https://' . strtolower($name) . '.test', 'why' => ''];
+setting_set('explore_tried', json_encode(['Folk', 'Shop', 'Heresy', 'Lost Label']));
+discover_recover_lost();
+check('lost shop with a known address is retried', array_column(discover_due(), 'brand'), ['Heresy']);
+check('other lost shops can be suggested again', json_decode(setting_get('explore_tried'), true), ['Folk', 'Shop', 'Heresy']);
+setting_set('explore_log', '[]');
+discover_start($place('Alpha'));
+check('a stopped search keeps the shop', discover_log()['brand:alpha']['retry_at'] !== null, true);
+check('a failed shop waits first', discover_due(), []);
+$log = discover_log();
+$log['brand:alpha']['retry_at'] = '2020-01-01T00:00:00+00:00';
+discover_log_save($log);
+check('a failed shop comes back', array_column(discover_due(), 'brand'), ['Alpha']);
+foreach ([2, 3, 4] as $try) {
+    discover_start($place('Alpha'));
+}
+check('a shop is dropped after four tries', discover_log()['brand:alpha']['retry_at'], null);
+discover_start($place('Beta'));
+discover_finish('Beta', '3 items saved', false);
+check('a shop that worked is not retried', discover_log()['brand:beta']['retry_at'], null);
+check('blocked shop with a matching address is kept', shop_page_matches_brand(['ok' => false, 'status' => 403, 'url' => 'https://beta.test/', 'body' => ''], 'Beta'), true);
+
+$item = fn(string $shop, string $brand, float $score, string $title = 'Wool Jumper') => ['url' => "https://{$shop}.test/products/" . strtolower($brand), 'title' => $title, 'brand' => $brand,
+    'price' => 50.0, 'image_url' => 'x', 'score' => $score, 'sizes_json' => '{"M":true}'];
+db()->prepare("INSERT INTO suggestions(url, title, status, created_at) VALUES('https://old.test/products/a', 'Shirt', 'no', ?)")->execute([now_iso()]);
+$old = array_map(fn($n) => $item('old', 'Old' . $n, 5), range(1, 6));
+$pool = array_merge($old, [$item('newa', 'Na', 3), $item('newa', 'Nb', 2.5), $item('newb', 'Brooch', 2.4, 'Mushroom Brooch'), $item('newc', 'Nc', 2)]);
+$hosts = fn(array $rows) => array_map('suggestions_shop_host', $rows);
+check('two places go to new shops', $hosts(suggestions_reserve_new_shops($old, $pool, 6)), ['old.test', 'old.test', 'old.test', 'old.test', 'newa.test', 'newc.test']);
+check('new shops already picked are kept', $hosts(suggestions_reserve_new_shops([$pool[9], ...array_slice($old, 0, 5)], $pool, 6)), ['newc.test', 'old.test', 'old.test', 'old.test', 'old.test', 'newa.test']);
+check('no new shops leaves the batch alone', suggestions_reserve_new_shops($old, $old, 6), $old);
+db()->exec("DELETE FROM suggestions WHERE url LIKE 'https://old.test/%'");
+
 // Another process saving between a read and a write must not block the write.
 $other = new PDO('sqlite:' . $dir . '/check.sqlite');
 foreach (['fetch', 'fetchColumn'] as $read) {
@@ -202,7 +236,126 @@ unset($other, $open);
 // Background failures
 setting_set('suggestion_job', json_encode(['id' => 'x', 'state' => 'running', 'started' => time() - 1000]));
 check('stale search fails', suggestion_job()['state'], 'failed');
-check('failure recorded', count(json_decode((string) setting_get('job_failures'), true)), 1);
+check('failure recorded', array_column(errors_recent(), 'detail'), ['Stopped without finishing while running.']);
+
+// Error log
+setting_set('errors_seen_at', '2020-01-01T00:00:00+00:00');
+$secret = function (string $password) {
+    throw new RuntimeException('Broken');
+};
+try {
+    $secret('hunter2');
+} catch (RuntimeException $e) {
+    job_log_failure('test', job_error_detail($e), $e);
+}
+check('errors keep the path to the failure', count(errors_recent()[0]['trace']) > 0, true);
+check('errors leave out private values', str_contains((string) file_get_contents(error_log_path()), 'hunter2'), false);
+error_record('test', 'Only a warning', 'warning');
+check('new failures are counted, warnings are not', errors_new_count(), 2);
+errors_mark_seen();
+check('opening the list clears the count', errors_new_count(), 0);
+$weekly = watch_weekly_run(['shops' => fn() => throw new RuntimeException('Down'), 'prices' => fn() => 3]);
+check('weekly check carries on after a failure', [$weekly['ok'], $weekly['prices'], $weekly['failed']], [false, 3, ['shops']]);
+check('weekly check failure needs attention', watch_weekly_status()['problem'], true);
+setting_set('weekly_check', json_encode(['started' => time() - 9 * 86400, 'finished' => time() - 9 * 86400]));
+check('overdue weekly check needs attention', watch_weekly_status()['problem'], true);
+
+// Shops page
+check('own-brand shop', shop_sells_many_brands(['Folk' => 90, 'Folk Clothing' => 5, 'Novesta' => 5], 'Folk'), false);
+check('multi-brand shop', shop_sells_many_brands(['Folk' => 30, 'Orslow' => 30, 'Shop' => 5], 'Shop'), true);
+db()->exec('DELETE FROM feedback; DELETE FROM suggestions; DELETE FROM price_history; DELETE FROM products; DELETE FROM shops');
+$insert = db()->prepare("INSERT INTO products(url, title, brand, source, first_seen_at, last_seen_at) VALUES(?, 'Shirt', ?, 'nearby', '', '')");
+$insert->execute(['https://www.followed.test/products/a', 'Followed']);
+$insert->execute(['https://found.test/products/a', 'Found']);
+$insert->execute(['https://shown.test/products/a', 'Shown']);
+db()->exec("INSERT INTO shops(name, url, last_status, last_checked_at) VALUES('Followed', 'https://followed.test', 'checked 1 items', '2026-01-01'), ('Shut', 'https://shut.test', 'could not check (403)', '2026-01-01')");
+db()->exec("INSERT INTO suggestions(url, title, status, created_at) VALUES('https://shown.test/products/a', 'Shirt', 'no', '')");
+setting_set('explore_queue', json_encode([$place('Queued')]));
+setting_set('explore_log', '[]');
+discover_start($place('Waiting'));
+check('shops are grouped', array_map(fn($shops) => array_column($shops, 'name'), shop_directory()),
+    ['brands' => ['Followed'], 'unseen' => ['Found'], 'seen' => ['Shown'], 'next' => ['Queued'], 'trouble' => ['Shut', 'Waiting']]);
+
+// Brands found at other shops
+check('blocked shop is not read', [shop_not_read('https://www2.hm.com/en_gb/x'), shop_not_read('https://notuniqlo.com/')], [true, false]);
+check('blocked shop is not visited', http_get('https://www.uniqlo.com/uk/en')['status'], 403);
+check('brand names match', [stockist_brand_matches("BUZZ RICKSON'S", "Buzz Rickson's"), stockist_brand_matches('New Balance Numeric', 'New Balance'), stockist_brand_matches('HMS Shirts', 'H&M')], [true, true, false]);
+brand_upsert('New Balance', 'note', 'https://www.newbalance.co.uk/');
+$balanceShop = shop_upsert('New Balance', 'https://www.newbalance.co.uk/');
+check('blocked shop is not checked', in_array($balanceShop, array_column(watch_shops(), 'id'), true), false);
+foreach (['Folk', 'Orslow', 'Gramicci'] as $label) {
+    catalog_upsert_product(null, ['url' => 'https://stockist.test/products/' . $label, 'title' => 'Shirt', 'brand' => $label, 'retailer' => 'Stockist', 'price' => 50, 'source' => 'nearby']);
+}
+check('stockist is due a look', array_column(stockist_due(), 'key'), ['newbalance|stockist.test']);
+$shoe = fn(string $vendor, string $title, bool $in) => ['id' => $title, 'handle' => strtolower($title), 'title' => $title, 'vendor' => $vendor, 'product_type' => 'Trainers', 'variants' => [['price' => '90.00', 'available' => $in]]];
+check('only the wanted brand is saved', stockist_save([$shoe('New Balance', 'One', true), $shoe('New Balance', 'Two', false), $shoe('Vans', 'Three', true)], stockist_shops()['stockist.test'], 'New Balance'), 1);
+check('found elsewhere is shown', array_column(shop_directory()['elsewhere'], 'note', 'name'), ['New Balance' => 'Found at Stockist']);
+setting_set('stockist_log', json_encode(['newbalance|stockist.test' => ['at' => time() - 3600, 'result' => 'none']]));
+check('stockist is not asked again too soon', stockist_due(), []);
+
+// Phone app: the same pages and actions as the website
+$extras = api_extras();
+check('phone gets the shop groups', array_column($extras['shops'], 'key'), array_keys(shop_directory()));
+check('phone gets every brand', count($extras['brands']), count(brands_all()));
+check('phone gets the errors', count($extras['errors']), count(errors_recent()));
+check('phone reply can be sent', json_encode($extras) !== false, true);
+api_run_action(['type' => 'never_brand', 'brand' => 'Hidden Label']);
+check('phone can hide a brand', brand_is_blocked('Hidden Label'), true);
+api_run_action(['type' => 'allow_brand', 'brand' => 'Hidden Label']);
+check('phone can show it again', brand_is_blocked('Hidden Label'), false);
+db()->exec("INSERT INTO suggestions(url, title, brand, reason, status, created_at) VALUES('https://phone.test/products/a', 'Phone Shirt', 'Folk', 'Because', 'pending', '')");
+$phoneId = (int) db()->lastInsertId();
+api_run_action(['type' => 'decide', 'suggestion_id' => $phoneId, 'decision' => 'good']);
+$response = feedback_all()[0];
+api_run_action(['type' => 'correct_feedback', 'feedback_id' => $response['id'], 'decision' => 'yes']);
+check('phone can correct a response', [feedback_find((int) $response['id'])['decision'], suggestions_liked()[0]['id'] ?? null], ['yes', $phoneId]);
+api_run_action(['type' => 'undo_feedback', 'feedback_id' => $response['id']]);
+check('phone can undo a response', [feedback_find((int) $response['id']), array_column(suggestions_pending(), 'id')], [null, [$phoneId]]);
+suggestion_job_save(['id' => 'x', 'state' => 'done', 'count' => 1, 'message' => 'Fresh']);
+check('phone hears how a search ended', api_search_outcome()['message'], '1 new suggestion found.');
+suggestion_job_save(['id' => 'x', 'state' => 'running', 'started' => time()]);
+suggestion_job_step('opening product pages', 'x');
+check('a search notes its step', suggestion_job()['step'], 'opening product pages');
+check('a busy search is left alone', suggestion_job_active(), true);
+suggestion_job_save(['step_at' => time() - 151] + suggestion_job());
+check('a quiet search is stopped', suggestion_job()['state'], 'failed');
+check('the log names the step', str_contains(errors_recent()[0]['detail'], 'opening product pages'), true);
+suggestion_job_save(['id' => 'x', 'state' => 'running', 'started' => time()]);
+check('no result while searching', api_search_outcome(), null);
+suggestion_job_save([]);
+check('undoing twice is harmless', api_run_action(['type' => 'undo_feedback', 'feedback_id' => $response['id']]), 'That response is no longer there.');
+
+// Shortlist says how old its stock information is
+$stockUrl = 'https://stock.test/products/jumper';
+$stockItem = ['url' => $stockUrl, 'title' => 'Stock Jumper', 'brand' => 'Folk', 'price' => 50.0, 'available' => true];
+$stockId = catalog_upsert_product(null, $stockItem);
+db()->prepare("INSERT INTO suggestions(product_id, url, title, brand, reason, status, created_at, decided_at) VALUES(?, ?, 'Stock Jumper', 'Folk', '', 'yes', '2026-12-30', '2026-12-30')")->execute([$stockId, $stockUrl]);
+$stockNote = fn() => array_column(suggestions_liked(), 'reason', 'url')[$stockUrl];
+$age = fn() => db()->exec("UPDATE products SET stock_checked_at = '2026-12-27T10:00:00+00:00' WHERE id = {$stockId}");
+$today = 'Stock checked ' . date('j M');
+check('stock date is shown', str_ends_with($stockNote(), $today), true);
+$age();
+check('old stock keeps its date', str_ends_with($stockNote(), 'Stock checked 27 Dec'), true);
+catalog_upsert_product(null, ['available' => null] + $stockItem);
+check('a price-only read is not a stock check', str_ends_with($stockNote(), 'Stock checked 27 Dec'), true);
+catalog_upsert_product(null, ['sizes' => ['M' => true]] + $stockItem);
+check('reading sizes is a stock check', str_ends_with($stockNote(), $today), true);
+$age();
+catalog_upsert_product(null, $stockItem);
+check('in stock does not refresh old sizes', str_ends_with($stockNote(), 'Stock checked 27 Dec'), true);
+catalog_upsert_product(null, ['available' => false] + $stockItem);
+check('sold out is a stock check', str_contains($stockNote(), 'Currently out of stock · ' . $today), true);
+db()->exec("UPDATE products SET stock_checked_at = NULL, last_seen_at = '2026-12-27T10:00:00+00:00' WHERE id = {$stockId}");
+check('older items show when they were read', str_ends_with($stockNote(), 'Last checked 27 Dec'), true);
+
+// iPhones refuse photos sent over plain http
+check('photo is sent securely', api_card(['image_url' => 'http://shop.test/a.jpg?v=1'], 'suggestion')['image_url'], 'https://shop.test/a.jpg?v=1');
+check('secure photo is unchanged', photo_link('https://shop.test/a.jpg'), 'https://shop.test/a.jpg');
+check('missing photo stays empty', photo_link(null), '');
+
+// The live server stops requests that open too many pages at once
+check('few pages are opened at once', HTTP_AT_ONCE <= 8, true);
+check('blocked addresses are still skipped in groups', http_get_many(array_map(fn($i) => "http://127.0.0.1/{$i}", range(1, 20))), []);
 
 echo $failures ? "{$failures} of {$count} checks failed\n" : "All {$count} checks passed\n";
 exit($failures ? 1 : 0);

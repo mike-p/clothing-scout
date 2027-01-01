@@ -17,6 +17,9 @@
 		A10000000000000000000008 /* Gelasio.ttf in Resources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000019 /* Gelasio.ttf */; };
 		A10000000000000000000009 /* PTSans-Regular.ttf in Resources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000001A /* PTSans-Regular.ttf */; };
 		A1000000000000000000000A /* PTSans-Bold.ttf in Resources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000001B /* PTSans-Bold.ttf */; };
+		A1000000000000000000000B /* ShopsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000001C /* ShopsView.swift */; };
+		A1000000000000000000000C /* Loading.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000001D /* Loading.swift */; };
+		A1000000000000000000000D /* ProfileView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000001E /* ProfileView.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -32,6 +35,9 @@
 		A10000000000000000000019 /* Gelasio.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = Gelasio.ttf; sourceTree = "<group>"; };
 		A1000000000000000000001A /* PTSans-Regular.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = PTSans-Regular.ttf; sourceTree = "<group>"; };
 		A1000000000000000000001B /* PTSans-Bold.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = PTSans-Bold.ttf; sourceTree = "<group>"; };
+		A1000000000000000000001C /* ShopsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShopsView.swift; sourceTree = "<group>"; };
+		A1000000000000000000001D /* Loading.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Loading.swift; sourceTree = "<group>"; };
+		A1000000000000000000001E /* ProfileView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProfileView.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXGroup section */
@@ -52,6 +58,9 @@
 				A10000000000000000000014 /* ScoutStore.swift */,
 				A10000000000000000000015 /* RootView.swift */,
 				A10000000000000000000017 /* Theme.swift */,
+				A1000000000000000000001E /* ProfileView.swift */,
+				A1000000000000000000001D /* Loading.swift */,
+				A1000000000000000000001C /* ShopsView.swift */,
 				A10000000000000000000018 /* Assets.xcassets */,
 				A10000000000000000000019 /* Gelasio.ttf */,
 				A1000000000000000000001A /* PTSans-Regular.ttf */,
@@ -127,6 +136,9 @@
 				A10000000000000000000004 /* ScoutStore.swift in Sources */,
 				A10000000000000000000005 /* RootView.swift in Sources */,
 				A10000000000000000000006 /* Theme.swift in Sources */,
+				A1000000000000000000000D /* ProfileView.swift in Sources */,
+				A1000000000000000000000C /* Loading.swift in Sources */,
+				A1000000000000000000000B /* ShopsView.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

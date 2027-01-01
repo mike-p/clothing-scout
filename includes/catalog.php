@@ -66,7 +66,10 @@ function catalog_upsert_product(?int $shopId, array $product): int
     db()->prepare("UPDATE products SET description = COALESCE(NULLIF(?, ''), description), retailer = COALESCE(NULLIF(?, ''), retailer), category = COALESCE(NULLIF(?, ''), category), source = CASE WHEN shop_id IS NULL THEN ? ELSE 'shop' END WHERE id = ?")
         ->execute([(string) ($product['description'] ?? ''), (string) ($product['retailer'] ?? ''), (string) ($product['category'] ?? ''), (string) ($product['source'] ?? 'shop'), $id]);
     if (!empty($product['sizes'])) {
-        db()->prepare('UPDATE products SET sizes_json = ? WHERE id = ?')->execute([json_encode($product['sizes'], JSON_UNESCAPED_UNICODE), $id]);
+        db()->prepare('UPDATE products SET sizes_json = ?, stock_checked_at = ? WHERE id = ?')->execute([json_encode($product['sizes'], JSON_UNESCAPED_UNICODE), $now, $id]);
+    } elseif (isset($product['available'])) {
+        // "In stock" alone does not refresh sizes read earlier, so it only counts when there are none.
+        db()->prepare("UPDATE products SET stock_checked_at = ? WHERE id = ? AND (available = 0 OR COALESCE(sizes_json, '') = '')")->execute([$now, $id]);
     }
     if (array_key_exists('bobble', $product) && $product['bobble'] !== null) {
         db()->prepare('UPDATE products SET bobble = ? WHERE id = ?')->execute([(int) $product['bobble'], $id]);
@@ -557,6 +560,9 @@ function catalog_confirm_hat(array $product): array
     return $product;
 }
 
+/** Longest the page and hat checks may hold up a search. */
+const CATALOG_REVIEW_SECONDS = 45;
+
 /**
  * Before ranking, read product pages for the leading candidates and any unchecked hats.
  * Drop womenswear and hats without a bobble.
@@ -590,13 +596,26 @@ function catalog_review_pool(array $pool): array
             $urls[$url] = true;
         }
     }
-    $pages = $urls ? http_get_many(array_keys($urls), 8) : [];
+    // A few at a time, keeping only what was read: forty full pages at once is a lot of memory.
+    $deadline = microtime(true) + CATALOG_REVIEW_SECONDS;
+    $pages = [];
+    foreach (array_chunk(array_keys($urls), 8) as $group) {
+        if (microtime(true) > $deadline) {
+            break;
+        }
+        suggestion_job_step('opening product pages');
+        foreach (http_get_many($group, 6) as $url => $page) {
+            if ($page['ok']) {
+                $pages[$url] = catalog_parse_product_html($page['url'], $page['body']);
+            }
+        }
+        unset($page);
+    }
     $photos = 0;
     foreach ($pool as &$row) {
         $url = (string) ($row['url'] ?? '');
-        $page = $pages[$url] ?? null;
-        if ($page && !empty($page['ok'])) {
-            $parsed = catalog_parse_product_html($page['url'], $page['body']);
+        $parsed = $pages[$url] ?? null;
+        if ($parsed) {
             $row['description'] = ($parsed['description'] ?? '') ?: (string) ($row['description'] ?? '');
             $row['category'] = trim(($parsed['category'] ?? '') . ' ' . (string) ($row['category'] ?? ''));
             if (!empty($parsed['product_type'])) {
@@ -612,7 +631,7 @@ function catalog_review_pool(array $pool): array
                 catalog_upsert_product(isset($row['shop_id']) && $row['shop_id'] !== null ? (int) $row['shop_id'] : null, $row);
             }
         }
-        if (catalog_is_hat($row) && catalog_bobble_known($row) === null && $photos < 6) {
+        if (catalog_is_hat($row) && catalog_bobble_known($row) === null && $photos < 6 && microtime(true) < $deadline) {
             $row = catalog_confirm_hat($row);
             $photos++;
         }

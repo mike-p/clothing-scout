@@ -4,16 +4,20 @@ import Security
 import SwiftUI
 
 enum ScoutTab: String {
-    case suggestions, sales, shortlist, feedback, profile
+    case suggestions, sales, shortlist, shops, profile
 }
 
 @MainActor
 final class ScoutStore: ObservableObject {
     @Published var token: String?
     @Published var state: Bootstrap?
+    @Published var extras: Extras?
+    @Published var extrasFailed = false
     @Published var queue: [QueuedAction] = []
     @Published var message = ""
     @Published var offline = false
+    /// The server answered, but with an error. Not the same as having no connection.
+    @Published var trouble = false
     @Published var busy = false
     @Published var locked = false
 
@@ -89,6 +93,7 @@ final class ScoutStore: ObservableObject {
         token = nil
         locked = false
         state = nil
+        extras = nil
         queue = []
         saveCache()
     }
@@ -100,6 +105,7 @@ final class ScoutStore: ObservableObject {
             let latest = try await api.bootstrap(token: token)
             guard self.token == token else { return }
             offline = false
+            trouble = false
             guard revision == started else { return }
             show(latest)
             saveCache()
@@ -107,6 +113,10 @@ final class ScoutStore: ObservableObject {
             if self.token == token { sessionExpired() }
         } catch is DecodingError {
             message = "The scout sent a reply the app could not read."
+        } catch APIError.message {
+            offline = false
+            trouble = true
+            if state == nil { message = "The scout had a problem. Try again in a moment." }
         } catch {
             offline = true
             if state == nil { message = "No saved copy yet. Connect once to load your scout." }
@@ -142,6 +152,62 @@ final class ScoutStore: ObservableObject {
         enqueue(QueuedAction(id: UUID().uuidString, type: "tweak", tweakId: tweak.id, apply: apply))
     }
 
+    func undo(_ item: FeedbackItem) {
+        state?.feedback?.removeAll { $0.id == item.id }
+        enqueue(QueuedAction(id: UUID().uuidString, type: "undo_feedback", feedbackId: item.id))
+    }
+
+    func correct(_ item: FeedbackItem, decision: String, reason: String) {
+        enqueue(QueuedAction(id: UUID().uuidString, type: "correct_feedback", decision: decision, reason: decision == "no" ? reason : "", feedbackId: item.id))
+    }
+
+    func deleteNote(_ note: SavedNote) {
+        extras?.notes.removeAll { $0.id == note.id }
+        enqueue(QueuedAction(id: UUID().uuidString, type: "delete_note", noteId: note.id))
+    }
+
+    func setBrand(_ brand: Brand, hidden: Bool) {
+        if let index = extras?.brands.firstIndex(where: { $0.name == brand.name }) { extras?.brands[index].hidden = hidden }
+        enqueue(QueuedAction(id: UUID().uuidString, type: hidden ? "never_brand" : "allow_brand", brand: brand.name))
+    }
+
+    func saveAlert(email: String) {
+        enqueue(QueuedAction(id: UUID().uuidString, type: "save_alert", email: email))
+    }
+
+    /// Checks prices or shops, or reviews feedback. A second tap while one is waiting does nothing.
+    func run(_ type: String) {
+        guard !isWaiting(type) else { return }
+        enqueue(QueuedAction(id: UUID().uuidString, type: type))
+    }
+
+    func isWaiting(_ type: String) -> Bool { queue.contains { $0.type == type } }
+
+    /// True from the tap on Get suggestions until the server says the search is over.
+    var searching: Bool { state?.status.running == true || (!offline && isWaiting("generate")) }
+
+    func loadExtras() async {
+        guard let token else { return }
+        do {
+            let latest = try await api.extras(token: token)
+            guard self.token == token else { return }
+            extras = latest
+            extrasFailed = false
+            saveCache()
+        } catch APIError.signedOut {
+            if self.token == token { sessionExpired() }
+        } catch {
+            // Leaving a screen cancels its request, which is not a failure.
+            if !Task.isCancelled { extrasFailed = true }
+        }
+    }
+
+    func markErrorsSeen() {
+        guard let token, (state?.status.errors ?? 0) > 0 else { return }
+        state?.status.errors = 0
+        Task { _ = try? await api.markSeen(token: token, list: "errors", upTo: 0) }
+    }
+
     func flush() async {
         guard token != nil, !queue.isEmpty, !flushing else { return }
         flushing = true
@@ -150,13 +216,23 @@ final class ScoutStore: ObservableObject {
         startWatching()
     }
 
+    private static let checks: Set<String> = ["check_prices", "check_shops", "review_feedback"]
+
+    private static func isConnection(_ error: Error) -> Bool {
+        if case APIError.offline = error { return true }
+        return false
+    }
+
     /// Keeps going until answers given while an earlier one was sending have gone too.
     private func sendQueue() async {
         var tried = Set<String>()
         var failure: String?
         while let token {
             // The server takes 40 at a time. A failed change waits for the next flush.
-            let sending = Array(queue.filter { !tried.contains($0.id) }.prefix(40))
+            // Slow checks go last and alone, so one that fails cannot hold up answers.
+            let waiting = queue.filter { !tried.contains($0.id) }
+            let answers = waiting.filter { !Self.checks.contains($0.type) }
+            let sending = Array(answers.isEmpty ? waiting.prefix(1) : answers.prefix(40))
             if sending.isEmpty { return }
             tried.formUnion(sending.map(\.id))
             do {
@@ -167,11 +243,29 @@ final class ScoutStore: ObservableObject {
                 revision += 1
                 show(reply.state)
                 offline = false
+                trouble = false
                 failure = failure ?? reply.results.first(where: { !$0.ok })?.message
                 message = failure ?? reply.results.last?.message ?? "That change did not reach the scout."
                 saveCache()
+                if extras != nil, sending.contains(where: { !["decide", "unlike", "generate"].contains($0.type) }) {
+                    await loadExtras()
+                }
             } catch APIError.signedOut {
                 if self.token == token { sessionExpired() }
+                return
+            } catch let error where !Self.isConnection(error) {
+                offline = false
+                if sending.allSatisfy({ Self.checks.contains($0.type) }) {
+                    // Trying a check again is one tap, so it is not kept to fail again later.
+                    queue.removeAll { tried.contains($0.id) && Self.checks.contains($0.type) }
+                    failure = "The scout had a problem and could not finish that check. Try again later."
+                    message = failure ?? ""
+                    saveCache()
+                    continue
+                }
+                trouble = true
+                message = "The scout had a problem. Your changes are saved on this phone. Pull down to try again."
+                saveCache()
                 return
             } catch {
                 offline = true
@@ -236,9 +330,15 @@ final class ScoutStore: ObservableObject {
                 latest.shortlist.removeAll { $0.id == action.suggestionId }
             case "tweak":
                 latest.tweaks.removeAll { $0.id == action.tweakId }
+            case "undo_feedback":
+                latest.feedback?.removeAll { $0.id == action.feedbackId }
             default:
                 break
             }
+        }
+        // Say how a search ended, but only one this phone was watching.
+        if state?.status.running == true, !latest.status.running, let outcome = latest.status.outcome {
+            message = outcome.message
         }
         state = latest
     }
@@ -269,12 +369,13 @@ final class ScoutStore: ObservableObject {
         guard let data = try? Data(contentsOf: cacheURL),
               let saved = try? JSONDecoder().decode(Cache.self, from: data) else { return }
         state = saved.state
+        extras = saved.extras
         queue = saved.queue
     }
 
     private func saveCache() {
         try? FileManager.default.createDirectory(at: cacheURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-        let data = try? JSONEncoder().encode(Cache(state: state, queue: queue))
+        let data = try? JSONEncoder().encode(Cache(state: state, queue: queue, extras: extras))
         try? data?.write(to: cacheURL, options: .atomic)
     }
 }
@@ -282,6 +383,7 @@ final class ScoutStore: ObservableObject {
 private struct Cache: Codable {
     var state: Bootstrap?
     var queue: [QueuedAction]
+    var extras: Extras?
 }
 
 enum FaceID {

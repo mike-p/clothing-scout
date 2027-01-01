@@ -3,17 +3,13 @@
 declare(strict_types=1);
 
 const SUGGESTION_JOB_TIMEOUT = 300;
+/** No single step should take this long, so a search that has gone quiet has stopped. */
+const SUGGESTION_JOB_QUIET = 150;
 
-/** Keep the last few background failures, since the worker has nowhere else to report them. */
-function job_log_failure(string $job, string $detail): void
+/** Record a failure that was handled, with the path to it when there is one. */
+function job_log_failure(string $job, string $detail, ?Throwable $e = null): void
 {
-    try {
-        $log = json_decode((string) setting_get('job_failures', '[]'), true) ?: [];
-        array_unshift($log, ['at' => now_iso(), 'job' => $job, 'detail' => mb_substr($detail, 0, 600)]);
-        setting_set('job_failures', json_for_prompt(array_slice($log, 0, 10)));
-    } catch (Throwable $e) {
-        error_log($job . ' failed: ' . $detail);
-    }
+    error_record($job, $detail, 'failure', $e ? error_trace_of($e) : []);
 }
 
 function job_error_detail(Throwable $e): string
@@ -31,8 +27,10 @@ function suggestion_job(): array
 {
     $job = json_decode((string) setting_get('suggestion_job', '{}'), true);
     $job = is_array($job) ? $job : [];
-    if (in_array($job['state'] ?? '', ['queued', 'running'], true) && time() - (int) ($job['started'] ?? 0) > SUGGESTION_JOB_TIMEOUT) {
-        job_log_failure('suggestions', 'Timed out while ' . $job['state'] . '.');
+    if (in_array($job['state'] ?? '', ['queued', 'running'], true) && (time() - (int) ($job['started'] ?? 0) > SUGGESTION_JOB_TIMEOUT
+        || (!empty($job['step_at']) && time() - (int) $job['step_at'] > SUGGESTION_JOB_QUIET))) {
+        $step = !empty($job['step']) ? ' Last step: ' . $job['step'] . ' at ' . gmdate('H:i:s', (int) $job['step_at']) . ' UTC, using ' . ($job['memory'] ?? 0) . ' MB.' : '';
+        job_log_failure('suggestions', 'Stopped without finishing while ' . $job['state'] . '.' . $step);
         $job['state'] = 'failed';
         $job['message'] = 'The last search took too long and stopped. Try again.';
         suggestion_job_save($job);
@@ -43,6 +41,22 @@ function suggestion_job(): array
 function suggestion_job_save(array $job): void
 {
     setting_set('suggestion_job', json_encode($job));
+}
+
+/** Note what the search in this process is doing, so one that dies can be traced. Does nothing elsewhere. */
+function suggestion_job_step(string $step, ?string $start = null): void
+{
+    static $id = '';
+    if ($start !== null) {
+        $id = $start;
+    }
+    if ($id === '') {
+        return;
+    }
+    $job = suggestion_job();
+    if (($job['id'] ?? '') === $id && ($job['state'] ?? '') === 'running') {
+        suggestion_job_save(['step' => $step, 'step_at' => time(), 'memory' => (int) round(memory_get_peak_usage(true) / 1048576)] + $job);
+    }
 }
 
 function suggestion_job_active(?array $job = null): bool
@@ -106,6 +120,7 @@ function suggestion_job_run(string $id): void
         }
     });
     try {
+        suggestion_job_step('starting', $id);
         $count = suggestions_generate(6, !empty($job['wide']));
         $result = [
             'state' => 'done',
@@ -113,7 +128,7 @@ function suggestion_job_run(string $id): void
             'message' => $count ? 'Fresh suggestions are ready.' : 'No new suggestions found. Try adding a brand on your Profile.',
         ];
     } catch (Throwable $e) {
-        job_log_failure('suggestions', job_error_detail($e));
+        job_log_failure('suggestions', job_error_detail($e), $e);
         $result = ['state' => 'failed', 'message' => 'The search stopped unexpectedly. Try again.'];
     }
     suggestion_job_save($result + ['finished' => time()] + $job);

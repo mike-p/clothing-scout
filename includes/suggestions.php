@@ -15,7 +15,7 @@ function suggestions_pending(): array
 function suggestions_liked(): array
 {
     $rows = db()->query("SELECT s.*, p.price AS now_price, p.compare_at_price AS now_compare, p.on_sale AS now_sale, p.available AS now_available, p.image_url AS now_image,
-            p.check_status, p.last_seen_at AS price_seen_at, p.sizes_json, p.product_type
+            p.check_status, p.last_seen_at AS price_seen_at, p.stock_checked_at, p.sizes_json, p.product_type
         FROM suggestions s LEFT JOIN products p ON p.url = s.url
         WHERE s.status = 'yes' ORDER BY s.decided_at DESC, s.id DESC")->fetchAll();
     foreach ($rows as &$row) {
@@ -60,13 +60,25 @@ function shortlist_stock_note(array $row): string
         $note = ' · The shop could not be checked. Price last seen ' . date('j M', (int) strtotime((string) $row['price_seen_at']));
     }
     if ($row['now_available'] !== null && !(int) $row['now_available']) {
-        return $note . ' · Currently out of stock';
+        return $note . ' · Currently out of stock' . shortlist_checked_note($row);
     }
     return $note . match (size_fit($row)) {
         true => ' · In stock in your size',
         false => ' · Not in stock in your size',
         null => '',
-    };
+    } . shortlist_checked_note($row);
+}
+
+/** When the shop last told us about stock. Items read before that was recorded show when they were last read. */
+function shortlist_checked_note(array $row): string
+{
+    if (!empty($row['stock_checked_at'])) {
+        return ' · Stock checked ' . date('j M', (int) strtotime((string) $row['stock_checked_at']));
+    }
+    if (($row['check_status'] ?? '') === 'unreadable' || empty($row['price_seen_at'])) {
+        return '';
+    }
+    return ' · Last checked ' . date('j M', (int) strtotime((string) $row['price_seen_at']));
 }
 
 function shortlist_new_drops(): int
@@ -211,6 +223,77 @@ function suggestions_reason_for(array $product): string
     return implode(' ', $bits) ?: 'It lines up with the clothes and colours in your brief.';
 }
 
+const NEW_SHOP_PLACES = 2;
+
+function suggestions_shop_host(array $row): string
+{
+    return preg_replace('/^www\./', '', strtolower((string) parse_url((string) ($row['url'] ?? ''), PHP_URL_HOST))) ?? '';
+}
+
+/** Shops already followed, or that have had an item suggested before. */
+function suggestions_known_shops(): array
+{
+    $known = [];
+    foreach (db()->query('SELECT url FROM suggestions UNION SELECT url FROM shops')->fetchAll() as $row) {
+        $known[suggestions_shop_host($row)] = true;
+    }
+    return $known;
+}
+
+/** Make sure a batch includes items from shops not seen before, swapping out the lowest picks if needed. */
+function suggestions_reserve_new_shops(array $picked, array $pool, int $limit, int $places = NEW_SHOP_PLACES): array
+{
+    $known = suggestions_known_shops();
+    $isNew = fn(array $row) => !isset($known[suggestions_shop_host($row)]);
+    $hosts = [];
+    $keep = [];
+    foreach ($picked as $i => $row) {
+        if ($isNew($row) && !isset($hosts[suggestions_shop_host($row)])) {
+            $hosts[suggestions_shop_host($row)] = true;
+            $keep[$i] = true;
+        }
+    }
+    $need = $places - count($hosts);
+    if ($need <= 0) {
+        return $picked;
+    }
+    $brands = array_flip(array_map(fn($row) => suggestions_brand_key($row['brand'] ?? ''), $picked));
+    $options = [];
+    foreach ($pool as $row) {
+        $host = suggestions_shop_host($row);
+        if ($isNew($row) && !isset($hosts[$host]) && !isset($options[$host]) && !isset($brands[suggestions_brand_key($row['brand'] ?? '')])
+            && $row['score'] > -1 && !empty($row['image_url']) && catalog_garment_type((string) $row['title'], (string) ($row['product_type'] ?? '')) !== '') {
+            $options[$host] = $row;
+        }
+    }
+    $options = array_slice($options, 0, 6);
+    sizes_refresh(array_filter($options, fn($row) => size_fit($row) === null));
+    foreach ($options as $row) {
+        $row = array_merge($row, array_intersect_key(product_by_url((string) $row['url']) ?? [], ['sizes_json' => 1, 'price' => 1, 'available' => 1]));
+        $brand = suggestions_brand_key($row['brand'] ?? '');
+        if ($need <= 0) {
+            break;
+        }
+        if (isset($brands[$brand]) || size_fit($row) === false || !price_fits($row)) {
+            continue;
+        }
+        $row['explore'] = 1;
+        $row['reason'] = 'It is from ' . (($row['retailer'] ?? '') ?: ($row['brand'] ?? '') ?: 'a shop') . ', a shop you have not been shown before.';
+        if (count($picked) >= $limit) {
+            $spare = array_diff(array_keys($picked), array_keys($keep));
+            if (!$spare) {
+                break;
+            }
+            unset($picked[max($spare)]);
+        }
+        $picked[] = $row;
+        $keep[array_key_last($picked)] = true;
+        $brands[$brand] = true;
+        $need--;
+    }
+    return array_values($picked);
+}
+
 function suggestions_shortlist(array $pool): array
 {
     // Spread the shortlist across many brands so Claude has real choice.
@@ -244,10 +327,33 @@ function suggestions_shortlist(array $pool): array
         array_push($out, ...$take($key, 1));
     }
 
-    // Newly discovered brands and shops.
+    // Shops not shown before, one item each.
+    $known = suggestions_known_shops();
+    $newShops = [];
+    foreach ($byBrand as $key => $items) {
+        foreach ($items as $row) {
+            $host = suggestions_shop_host($row);
+            if (!isset($known[$host]) && count($newShops[$host] ?? []) < 8) {
+                $newShops[$host][] = [$key, $row];
+            }
+        }
+    }
+    $hosts = array_keys($newShops);
+    shuffle($hosts);
+    foreach (array_slice($hosts, 0, 8) as $host) {
+        [$key, $row] = $newShops[$host][array_rand($newShops[$host])];
+        $row['new_shop'] = true;
+        $out[] = $row;
+        $byBrand[$key] = array_values(array_filter($byBrand[$key] ?? [], fn($r) => $r['url'] !== $row['url']));
+        if (!$byBrand[$key]) {
+            unset($byBrand[$key]);
+        }
+    }
+
+    // Newly discovered brands.
     $fresh = array_keys(array_filter($byBrand, fn($items) => in_array($items[0]['source'] ?? '', ['nearby', 'web'], true)));
     shuffle($fresh);
-    foreach (array_slice($fresh, 0, 10) as $key) {
+    foreach (array_slice($fresh, 0, 6) as $key) {
         array_push($out, ...$take($key, 1));
     }
 
@@ -297,6 +403,9 @@ function suggestions_from_claude(array $pool, int $limit, bool $wide): ?array
         if (($row['source'] ?? '') === 'nearby') {
             $candidate['new_brand'] = true;
         }
+        if (!empty($row['new_shop'])) {
+            $candidate['new_shop'] = true;
+        }
         if (suggestions_asked_about($row, $noted)) {
             $candidate['asked_about'] = true;
         }
@@ -309,6 +418,7 @@ function suggestions_from_claude(array $pool, int $limit, bool $wide): ?array
         . 'About half the picks should be exploratory: unfamiliar brands, stockists, or a previously cooled brand. '
         . 'Make one or two genuinely daring: a bolder cut, fabric, pattern or colour, or a style outside their usual, that still has a reason to suit them. '
         . 'Mark exploratory and daring picks with "explore":true. Candidates marked new_brand come from brands worth exploring; include some when available. '
+        . 'Candidates marked new_shop come from shops the shopper has never been shown: put your best ' . NEW_SHOP_PLACES . ' of these, from different brands, first in local. '
         . 'Candidates marked asked_about come from brands or shops the shopper recently mentioned in a note; include one or two of them. '
         . 'Follow the shopper\'s recent reasons closely. ';
     $recentBrands = array_values(array_unique(array_filter(db()->query('SELECT brand FROM suggestions ORDER BY id DESC LIMIT 18')->fetchAll(PDO::FETCH_COLUMN))));
@@ -369,6 +479,9 @@ function suggestions_from_claude(array $pool, int $limit, bool $wide): ?array
     $spare = [];
     $used = [];
     $local = array_values($local);
+    // The reserved places come first, so web finds cannot push them out.
+    $reserved = array_slice(array_filter($local, fn($row) => !empty($row['new_shop'])), 0, NEW_SHOP_PLACES, true);
+    $local = array_merge($reserved, array_diff_key($local, $reserved));
     while (($web || $local) && count($picked) < $limit) {
         foreach (['local', 'web'] as $from) {
             $row = $from === 'local' ? array_shift($local) : array_shift($web);
@@ -405,10 +518,10 @@ function suggestions_generate(int $limit = 6, bool $wide = true): int
         }
     }
 
+    suggestion_job_step('checking your shops');
     $pool = suggestions_candidate_pool();
-    $stale = db()->prepare('SELECT COUNT(*) FROM shops s LEFT JOIN brands b ON b.id = s.brand_id WHERE (s.last_checked_at IS NULL OR s.last_checked_at < ?) AND COALESCE(b.never_show, 0) = 0');
-    $stale->execute([gmdate('c', time() - 3 * 86400)]);
-    $unchecked = (int) $stale->fetchColumn();
+    $cutoff = gmdate('c', time() - 3 * 86400);
+    $unchecked = count(array_filter(watch_shops(), fn($shop) => $shop['last_checked_at'] === null || $shop['last_checked_at'] < $cutoff));
     if ($unchecked > 0) {
         watch_run_batch(min(8, $unchecked), 20);
     } elseif (count($pool) < 12 || !claude_available()) {
@@ -416,19 +529,26 @@ function suggestions_generate(int $limit = 6, bool $wide = true): int
     } else {
         watch_run_batch(2, 12);
     }
+    suggestion_job_step('looking for brands at other shops');
+    stockists_check();
+    suggestion_job_step('trying new shops');
     if ($wide && claude_available()) {
         discover_nearby_brands();
     }
+    suggestion_job_step('opening product pages');
     $pool = catalog_review_pool(suggestions_candidate_pool());
 
+    suggestion_job_step('choosing suggestions');
     $picked = claude_available() ? suggestions_from_claude($pool, $limit, $wide) : null;
     $picked ??= suggestions_pick_with_exploration($pool, $limit);
+    suggestion_job_step('checking sizes');
     $picked = sizes_check_picks($picked, $pool, $limit);
     $picked = array_values(array_filter($picked, function (array $row): bool {
         $product = product_by_url((string) $row['url']) ?? $row;
         $product = catalog_confirm_hat($product + $row);
         return catalog_fits_department($product);
     }));
+    $picked = suggestions_reserve_new_shops($picked, $pool, $limit);
 
     $insert = db()->prepare('INSERT INTO suggestions(product_id, url, title, brand, image_url, price, compare_at_price, on_sale, reason, explore, status, created_at, retailer, currency) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)');
     foreach (array_reverse($picked) as $row) {

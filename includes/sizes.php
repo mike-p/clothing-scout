@@ -215,7 +215,7 @@ function sizes_refresh(array $products, int $limit = 20): void
         $json = $page['ok'] ? json_decode($page['body'], true) : null;
         $sizes = is_array($json) ? sizes_from_shopify($json) : null;
         if ($sizes) {
-            db()->prepare('UPDATE products SET sizes_json = ? WHERE url = ?')->execute([json_encode($sizes, JSON_UNESCAPED_UNICODE), $targets[$request]]);
+            db()->prepare('UPDATE products SET sizes_json = ?, stock_checked_at = ? WHERE url = ?')->execute([json_encode($sizes, JSON_UNESCAPED_UNICODE), now_iso(), $targets[$request]]);
         }
     }
 }

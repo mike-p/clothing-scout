@@ -13,13 +13,21 @@ if ($expected === '' || !hash_equals($expected, $token)) {
     exit;
 }
 
-$report = watch_run_batch(20, 40);
-$rechecked = watch_recheck_saved();
-$emailed = alert_send_drops();
-if (tweaks_unreviewed() > 0 && claude_available() && !tweak_job_active()) {
-    $reviewId = bin2hex(random_bytes(8));
-    setting_set('tweak_job', json_encode(['id' => $reviewId, 'state' => 'queued', 'started' => time()]));
-    tweaks_review_run($reviewId);
-}
+$result = watch_weekly_run([
+    'report' => fn() => watch_run_batch(20, 40),
+    'stockists' => fn() => stockists_check(12, 40),
+    'rechecked' => fn() => watch_recheck_saved(),
+    'drops_emailed' => fn() => alert_send_drops(),
+    'feedback_review' => function () {
+        if (tweaks_unreviewed() === 0 || !claude_available() || tweak_job_active()) {
+            return false;
+        }
+        $reviewId = bin2hex(random_bytes(8));
+        setting_set('tweak_job', json_encode(['id' => $reviewId, 'state' => 'queued', 'started' => time()]));
+        tweaks_review_run($reviewId);
+        return true;
+    },
+]);
+http_response_code($result['ok'] ? 200 : 500);
 header('Content-Type: application/json');
-echo json_encode(['ok' => true, 'checked_at' => now_iso(), 'report' => $report, 'rechecked' => $rechecked, 'drops_emailed' => $emailed], JSON_UNESCAPED_SLASHES);
+echo json_encode($result, JSON_UNESCAPED_SLASHES);

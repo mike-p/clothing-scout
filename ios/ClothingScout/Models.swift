@@ -68,6 +68,78 @@ struct ScoutStatus: Codable {
     var drops: Int
     var tweaks: Int
     var reviewing: Bool?
+    var errors: Int?
+    var outcome: SearchOutcome?
+}
+
+struct SearchOutcome: Codable, Equatable {
+    var id: String
+    var ok: Bool
+    var message: String
+}
+
+/// What the Shops, Profile and Feedback screens need beyond the main lists. Loaded when one of them opens.
+struct Extras: Codable {
+    var shops: [ShopGroup]
+    var brands: [Brand]
+    var scores: [ScoreChange]
+    var notes: [SavedNote]
+    var wardrobe: Wardrobe
+    var kept: [Tweak]
+    var report: [TextRow]
+    var alertEmail: String
+    var weekly: String
+    var errors: [ErrorEntry]
+
+    enum CodingKeys: String, CodingKey {
+        case shops, brands, scores, notes, wardrobe, kept, report, weekly, errors
+        case alertEmail = "alert_email"
+    }
+}
+
+struct ShopGroup: Codable, Identifiable {
+    var key: String
+    var title: String
+    var about: String
+    var shops: [Shop]
+    var id: String { key }
+}
+
+struct Shop: Codable, Hashable {
+    var name: String
+    var url: String
+    var facts: String
+    var note: String
+}
+
+struct Brand: Codable, Hashable {
+    var name: String
+    var url: String
+    var hidden: Bool
+}
+
+struct SavedNote: Codable, Identifiable {
+    var id: Int
+    var body: String
+    var meaning: String
+    var when: String
+}
+
+struct TextRow: Codable, Hashable {
+    var title: String
+    var text: String
+}
+
+struct Wardrobe: Codable {
+    var summary: String
+    var details: [TextRow]
+    var items: [TextRow]
+}
+
+struct ErrorEntry: Codable, Hashable {
+    var title: String
+    var detail: String
+    var trace: String
 }
 
 struct ProfileState: Codable {
@@ -81,6 +153,7 @@ struct Tweak: Codable, Identifiable {
     var kind: String
     var title: String
     var why: String
+    var details: String?
 }
 
 struct ScoreChange: Codable, Hashable {
@@ -138,9 +211,15 @@ struct QueuedAction: Codable, Identifiable {
     var wide: Bool?
     var tweakId: Int?
     var apply: Bool?
+    var feedbackId: Int?
+    var noteId: Int?
+    var brand: String?
+    var email: String?
 
     enum CodingKeys: String, CodingKey {
-        case id, type, decision, reason, note, wide, apply
+        case id, type, decision, reason, note, wide, apply, brand, email
+        case feedbackId = "feedback_id"
+        case noteId = "note_id"
         case suggestionId = "suggestion_id"
         case productId = "product_id"
         case tweakId = "tweak_id"
