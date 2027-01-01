@@ -298,6 +298,17 @@ function catalog_scalar(mixed $value): string
     return is_scalar($value) ? trim((string) $value) : '';
 }
 
+/** A photo's address from structured data. An image's name is its description, not where it is. */
+function catalog_image(mixed $value): string
+{
+    if (is_array($value)) {
+        return catalog_image($value['url'] ?? $value['contentUrl'] ?? $value[0] ?? '');
+    }
+    $value = is_string($value) ? trim($value) : '';
+    // Spaces without an image file ending mean a description has been given instead of an address.
+    return preg_match('/\s/', $value) && !preg_match('/\.(jpe?g|png|webp|gif|avif)($|\?)/i', $value) ? '' : $value;
+}
+
 function catalog_meta(string $html, string $property): string
 {
     $patterns = [
@@ -334,7 +345,7 @@ function catalog_parse_product_html(string $url, string $html): array
         $product['brand'] = catalog_scalar($node['brand'] ?? '');
         $product['product_type'] = catalog_scalar($node['category'] ?? '');
         $product['colour'] = catalog_scalar($node['color'] ?? '');
-        $product['image_url'] = catalog_scalar($node['image'] ?? '');
+        $product['image_url'] = catalog_image($node['image'] ?? '');
         $product['description'] = catalog_text(catalog_scalar($node['description'] ?? ''));
         $product['structured'] = true;
         $product['sizes'] = sizes_from_json_ld($node);
@@ -359,7 +370,7 @@ function catalog_parse_product_html(string $url, string $html): array
     }
 
     $product['title'] = $product['title'] ?: catalog_meta($html, 'og:title');
-    $product['image_url'] = $product['image_url'] ?: catalog_meta($html, 'og:image');
+    $product['image_url'] = $product['image_url'] ?: catalog_image(catalog_meta($html, 'og:image'));
     if ($product['price'] === null) {
         $priceMeta = catalog_meta($html, 'product:price:amount') ?: catalog_meta($html, 'og:price:amount');
         if ($priceMeta !== '') {

@@ -75,6 +75,12 @@ check('title from link', catalog_title_from_handle('navy-wool-overshirt'), 'Navy
 $untitled = catalog_products_from_listing(['url' => 'https://shop.test', 'name' => 'Test Shop'], 'https://shop.test/men', '<a href="/products/navy-wool-overshirt"><img src="/a.jpg" alt="">£120.00</a>');
 check('listing falls back to the link title', $untitled[0]['title'] ?? '', 'Navy Wool Overshirt');
 
+// Photos
+$photo = fn(string $image) => catalog_parse_product_html('https://shop.test/products/shirt', '<meta property="og:image" content="https://shop.test/share.jpg"><script type="application/ld+json">{"@type":"Product","name":"Shirt","image":' . $image . '}</script>')['image_url'];
+check('photo address, not its name', $photo('{"@type":"ImageObject","name":"Model wearing a shirt","url":"https://shop.test/a.jpg"}'), 'https://shop.test/a.jpg');
+check('first of several photos', $photo('[{"@type":"ImageObject","name":"Front","contentUrl":"https://shop.test/b.jpg"}]'), 'https://shop.test/b.jpg');
+check('description is not a photo', $photo('"Model wearing a shirt"'), 'https://shop.test/share.jpg');
+
 // Traits
 preference_bump('type:t-shirt', 0.1);
 preference_bump('type:shirt', 0.1);
