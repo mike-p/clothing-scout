@@ -320,6 +320,23 @@ check('found elsewhere is shown', array_column(shop_directory()['elsewhere'], 'n
 setting_set('stockist_log', json_encode(['newbalance|stockist.test' => ['at' => time() - 3600, 'result' => 'none']]));
 check('stockist is not asked again too soon', stockist_due(), []);
 
+// Multi-brand shops that give their own name as the brand
+$known = ['https://other.test/products/1' => 'Allevol', 'https://cafe.test/products/2' => 'Sugar Cane', 'https://cafe.test/products/3' => 'Soundman', 'https://cafe.test/products/4' => 'Chamula'];
+foreach ($known as $url => $label) {
+    catalog_upsert_product(null, ['url' => $url, 'title' => $label . ' Shirt', 'brand' => $label]);
+}
+$asCafe = fn(string $title, string $host = 'cafe.test') => ['url' => "https://{$host}/products/x", 'title' => $title, 'brand' => 'Cafe', 'retailer' => ''];
+$credit = fn(string $title, string $host = 'cafe.test') => array_values(array_intersect_key(catalog_credit_makers([$asCafe($title, $host)], 'Cafe')[0], ['brand' => 1, 'retailer' => 1]));
+check('maker read from the title', $credit('Allevol Loopwheel Sweatshirt'), ['Allevol', 'Cafe']);
+check('unknown maker stays with the shop', $credit('Cushman Loopwheel Sweatshirt'), ['Cafe', '']);
+check('only the start of a title counts', $credit('Sweatshirt for Allevol fans'), ['Cafe', '']);
+check('part of a word does not count', $credit('Allevolution Sweatshirt'), ['Cafe', '']);
+check('a collaboration stays with the shop', $credit('Allevol x Cafe Sweatshirt'), ['Cafe', '']);
+check('a shop with one brand is left alone', $credit('Allevol Sweatshirt', 'single.test'), ['Cafe', '']);
+brand_never_show('Cafe');
+check('hiding a shop still hides what it sells', catalog_suits_me(['title' => 'Shirt', 'brand' => 'Allevol', 'retailer' => 'Cafe']), false);
+brand_allow('Cafe');
+
 // Phone app: the same pages and actions as the website
 $extras = api_extras();
 check('phone gets the shop groups', array_column($extras['shops'], 'key'), array_keys(shop_directory()));
@@ -465,6 +482,22 @@ check('page from address', [$at('/scout/shortlist?x=1'), $at('/scout/sales/'), $
 $_GET['page'] = 'feedback';
 check('old link still read', $at('/scout/?page=feedback'), 'feedback');
 unset($_GET['page'], $_SERVER['REQUEST_URI'], $_SERVER['SCRIPT_NAME']);
+
+// The Feedback list is paged, and leaves off old responses unless asked.
+$nowAt = strtotime('2027-03-01T12:00:00+00:00');
+$many = [];
+for ($i = 0; $i < 45; $i++) {
+    $many[] = ['id' => 100 - $i, 'created_at' => gmdate('c', $nowAt - ($i < 25 ? $i : 31 + $i) * 86400)];
+}
+$first20 = feedback_page($many, 1, false, $nowAt);
+check('first page of responses', [count($first20['rows']), $first20['pages'], $first20['hidden']], [20, 2, 20]);
+check('older link lands where the older ones start', $first20['older_page'], 2);
+check('page past the end shows the last one', [feedback_page($many, 9, false, $nowAt)['page'], count(feedback_page($many, 9, false, $nowAt)['rows'])], [2, 5]);
+check('older responses on request', [feedback_page($many, 3, true, $nowAt)['pages'], count(feedback_page($many, 3, true, $nowAt)['rows'])], [3, 5]);
+$_SERVER['SCRIPT_NAME'] = '/scout/index.php';
+check('list address keeps only known settings', feedback_url(['show' => 'no', 'p' => '3', 'older' => '1', 'x' => 'y']), '/scout/feedback?show=no&older=1&p=3');
+check('list address ignores bad values', feedback_url(['show' => ['no'], 'p' => '-2']), '/scout/feedback');
+unset($_SERVER['SCRIPT_NAME']);
 
 echo $failures ? "{$failures} of {$count} checks failed\n" : "All {$count} checks passed\n";
 exit($failures ? 1 : 0);

@@ -261,7 +261,7 @@ function catalog_products_from_listing(array $shop, string $baseUrl, string $htm
     }
 
     usort($products, fn($a, $b) => $b[0] <=> $a[0]);
-    return array_map(fn($entry) => $entry[1], $products);
+    return catalog_credit_makers(array_map(fn($entry) => $entry[1], $products), (string) $shop['name']);
 }
 
 /** Brand names listed in a multi-brand shop's navigation. */

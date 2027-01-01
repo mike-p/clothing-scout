@@ -117,9 +117,9 @@ function stockists_check(int $limit = 3, int $seconds = 12): int
 function stockist_save(array $items, array $shop, string $brand): int
 {
     $kept = 0;
-    foreach ($items as $item) {
-        $row = is_array($item) ? catalog_from_shopify_product($shop, $item) : null;
-        if (!$row || !stockist_brand_matches((string) $row['brand'], $brand) || $row['price'] === null || !catalog_could_buy($row)) {
+    $rows = array_values(array_filter(array_map(fn($item) => is_array($item) ? catalog_from_shopify_product($shop, $item) : null, $items)));
+    foreach (catalog_credit_makers($rows, (string) $shop['name']) as $row) {
+        if (!stockist_brand_matches((string) $row['brand'], $brand) || $row['price'] === null || !catalog_could_buy($row)) {
             continue;
         }
         catalog_upsert_product($shop['shop_id'], ['source' => 'nearby'] + $row);

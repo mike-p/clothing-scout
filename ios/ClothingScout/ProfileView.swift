@@ -160,7 +160,12 @@ struct FeedbackRow: View {
                     Button("Correct", action: correct)
                     Button("Undo") { store.undo(item) }
                     if let url = URL(string: item.url), !item.url.isEmpty {
-                        Link("View in shop", destination: url)
+                        Link(destination: url) {
+                            HStack(spacing: 4) {
+                                Text("View in shop")
+                                Image(systemName: "arrow.up.right").imageScale(.small).accessibilityHidden(true)
+                            }
+                        }
                     }
                 }
                 .font(ScoutTheme.label(14))

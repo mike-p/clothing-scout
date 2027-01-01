@@ -77,10 +77,13 @@ function http_read_many(array $urls, callable $read, int $timeout = 8, ?float $d
         if ($deadline !== null && microtime(true) > $deadline) {
             break;
         }
+        // In a background job, note each move, so one that dies shows which page it had reached.
+        job_step('fetching ' . count($group) . ' pages from ' . implode(', ', array_unique(array_map(fn($url) => (string) parse_url($url, PHP_URL_HOST), $group))));
         $pages = http_get_group($group, $timeout);
         foreach ($group as $url) {
             $page = $pages[$url] ?? ['ok' => false, 'status' => 0, 'url' => $url, 'body' => ''];
             unset($pages[$url]);
+            job_step('reading ' . strtok($url, '?'));
             $out[$url] = $read($page, $url);
         }
     }

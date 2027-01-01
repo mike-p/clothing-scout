@@ -150,7 +150,8 @@ function suggestions_candidate_pool(): array
             continue;
         }
         $key = suggestions_brand_key($row['brand'] ?? '');
-        if (isset($blocked[$key]) || isset($blocked[suggestions_brand_key($row['shop_name'] ?? '')])) {
+        if (isset($blocked[$key]) || isset($blocked[suggestions_brand_key($row['shop_name'] ?? '')])
+            || isset($blocked[suggestions_brand_key($row['retailer'] ?? '')])) {
             continue;
         }
         if (($perBrand[$key] ?? 0) >= 40 || ($row['currency'] && $row['currency'] !== scout_config()['currency']) || !catalog_fits_department($row)) {

@@ -77,7 +77,7 @@ The app uses the same 16px card and photo frame.
 
 **Shops.** Every shop the scout knows, grouped by how it is used: followed brands, followed multi-brand shops, brands found at other shops, new finds, coming up, could not be read, and hidden. Pills at the top jump to each group. Shops sit in a plain grid with a hairline above each: name, counts, then the last check.
 
-**Feedback.** A table of past answers, learned changes, and suggested tweaks. On a narrow screen each row becomes a stacked block. A tweak is a bordered note with Apply or Keep for later, and Dismiss.
+**Feedback.** Suggested tweaks, then a table of answers from the last 30 days, 20 to a page, with learned changes. Newer and Older sit centred below the table, and a link on the last page shows anything older. On a narrow screen each row becomes a stacked block. A tweak is a bordered note with Apply or Keep for later, and Dismiss.
 
 **Notices.** A green flash for a saved change. A warm notice when Claude is unavailable.
 

@@ -88,8 +88,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if ($back !== null) {
         $fields = ['type' => $action === 'add_note' ? 'note' : $action, 'apply' => ($_POST['choice'] ?? '') === 'apply', 'email' => $_POST['alert_email'] ?? ''] + $_POST;
         $answered = false;
+        // Correcting or undoing a response keeps the same place in the list.
+        $target = in_array($action, ['correct_feedback', 'undo_feedback'], true)
+            ? feedback_url($_GET) . '#responses' : scout_url($back);
         try {
-            $message = action_run($fields, function () use ($back, &$answered): void {
+            $message = action_run($fields, function () use ($target, &$answered): void {
                 $answered = true;
                 // Answer the browser, then keep working here.
                 ignore_user_abort(true);
@@ -97,7 +100,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 while (ob_get_level() > 0) {
                     ob_end_clean();
                 }
-                header('Location: ' . scout_url($back), true, 303);
+                header('Location: ' . $target, true, 303);
                 header('Content-Length: 0');
                 header('Connection: close');
                 if (function_exists('fastcgi_finish_request')) {
@@ -116,7 +119,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if ($action !== 'generate') {
             flash_set($message);
         }
-        scout_redirect($back);
+        header('Location: ' . $target);
+        exit;
     }
 }
 
@@ -152,7 +156,7 @@ if ($page === 'suggestions') {
     if ($outcome !== '') {
         echo '<p class="flash">' . h($outcome) . '</p>';
     }
-    echo '<section class="panel"><div class="row tight"><div><h1>Suggestions</h1><p>' . ($pending ? count($pending) . ' to look at. Every answer helps the scout learn.' : 'Get a batch to see what the scout finds for you.') . '</p></div>';
+    echo '<section class="panel"><div class="row tight"><div><h1>Suggestions</h1><p>' . ($pending ? count($pending) . ' to look at. Every answer helps the scout learn.' : 'Get a batch to see what the scout finds for you.') . '</p><a class="note-link" href="#scout-note">Give the scout feedback</a></div>';
     if ($searching) {
         echo '<div class="stack searching" role="status"><p>Finding suggestions in the background. You can use the rest of the scout while it works.</p>';
         echo '<a class="shop-link" href="' . h(scout_url('suggestions')) . '" hidden data-show-new>Show new suggestions</a></div></div>';
@@ -253,15 +257,18 @@ if ($page === 'feedback') {
     render_flash();
     render_tweaks();
 
-    $rows = feedback_all($filter);
-    echo '<section class="panel"><h2>Your responses</h2><p class="filters">';
+    $older = !empty($_GET['older']);
+    $list = feedback_page(feedback_all($filter), (int) ($_GET['p'] ?? 1), $older);
+    $rows = $list['rows'];
+    $here = ['show' => $filter, 'older' => $older];
+    echo '<section class="panel" id="responses"><h2>Your responses</h2><p class="filters">';
     foreach (['' => 'All'] + FEEDBACK_LABELS as $key => $label) {
-        $href = scout_url('feedback') . ($key !== '' ? '?show=' . $key : '');
+        $href = feedback_url(['show' => $key]) . '#responses';
         echo '<a href="' . h($href) . '"' . ((string) $filter === $key ? ' class="active" aria-current="true"' : '') . '>' . h($label) . '</a>';
     }
     echo '</p>';
     if (!$rows) {
-        echo '<p class="reason">No responses yet.</p>';
+        echo '<p class="reason">' . ($list['hidden'] ? 'No responses in the last ' . FEEDBACK_RECENT_DAYS . ' days.' : 'No responses yet.') . '</p>';
     } else {
         echo '<table class="feedback-table"><thead><tr><th>Item</th><th>Response</th><th>What changed</th><th><span class="sr-only">Actions</span></th></tr></thead><tbody>';
         foreach ($rows as $row) {
@@ -269,6 +276,7 @@ if ($page === 'feedback') {
         }
         echo '</tbody></table>';
     }
+    render_feedback_pager($list, $here);
     echo '</section>';
 
     $prefs = preference_all_effective();

@@ -10,7 +10,7 @@ A private personal shopper for clothes. It learns your style, looks across shops
   - **Save to buy** adds it to your Shortlist and is the strongest sign you like it.
   - **Good pick** says the scout was on track, even though you won't buy it.
   - **Not for me** turns it down, with an optional reason. Without one, it marks down the item's traits a little but leaves the ones you like as they are. When you give a reason, Claude looks at the product photo as well as the description.
-- **Shows what it learned.** The Feedback page lists every response and the scores it changed. You can correct or undo any of them.
+- **Shows what it learned.** The Feedback page lists your responses from the last 30 days, 20 to a page, with the scores each one changed. Older ones are kept and can be shown from the last page. You can correct or undo any of them.
 - **Suggests tweaks.** After every few responses, Claude reviews your feedback for mistakes and patterns. A badge on the Feedback tab shows when there are tweaks to apply or dismiss.
 - **Forgives old opinions.** Preferences fade over time, so a brand you turned down can come back months later. You can still hide a brand for good on the Profile page.
 - **Watches your Shortlist.** Saved items are checked for further price drops. A badge on the Shortlist tab shows when something has got cheaper since you saved it.

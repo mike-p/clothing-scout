@@ -2,12 +2,23 @@
 const wire = (root) => {
   root.querySelectorAll('.no-toggle').forEach((button) => {
     button.addEventListener('click', () => {
-      const box = button.parentElement?.querySelector('.no-box');
+      const box = button.closest('form')?.querySelector('.no-box');
       if (box) {
         box.hidden = !box.hidden;
         const input = box.querySelector('input[name="reason"]');
         if (input && !box.hidden) input.focus();
       }
+    });
+  });
+
+  // Goes to the note box below the cards, ready to type, clear of the sticky header.
+  root.querySelectorAll('.note-link').forEach((link) => {
+    link.addEventListener('click', (event) => {
+      const input = document.getElementById('scout-note');
+      if (!input) return;
+      event.preventDefault();
+      input.focus({ preventScroll: true });
+      input.scrollIntoView({ block: 'center' });
     });
   });
 

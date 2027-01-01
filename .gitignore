@@ -12,3 +12,4 @@ data/errors.log*
 .DS_Store
 __pycache__/
 xcuserdata/
+.env

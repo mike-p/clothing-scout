@@ -15,7 +15,7 @@ function money(?float $amount, ?string $currency = null): string
 function render_note_form(): void
 {
     echo '<form method="post" class="note-form" data-busy="Saving note…"><input type="hidden" name="csrf" value="' . h(csrf_token()) . '"><input type="hidden" name="action" value="add_note">';
-    echo '<input name="note" maxlength="500" required aria-label="Add a note" placeholder="Note, e.g. check out Folk">';
+    echo '<input id="scout-note" name="note" maxlength="500" required aria-label="Add a note" placeholder="Note, e.g. check out Folk">';
     echo '<button class="secondary" type="submit">Add note</button></form>';
 }
 
@@ -100,7 +100,9 @@ function render_header(string $title, string $active = ''): void
         }
         echo '<a href="' . h(scout_url('logout')) . '">Log out</a></nav>';
     }
-    echo '</div></header><main class="wrap">';
+    // Pages of items are a single narrower column, so each card can sit on its side.
+    $feed = in_array($active, ['suggestions', 'sales', 'liked'], true) ? ' feed' : '';
+    echo '</div></header><main class="wrap' . $feed . '">';
     if (auth_logged_in()) {
         $error = (string) setting_get('last_claude_error', '');
         if (claude_lock() !== '') {
@@ -146,14 +148,25 @@ function render_flash(): void
     }
 }
 
+/** Small line icons, drawn in the colour of the text beside them. */
+function icon(string $name): string
+{
+    $paths = [
+        'thumb-up' => '<path d="M7 10v12"/><path d="M15 5.88 14 10h5.83a2 2 0 0 1 1.92 2.56l-2.33 8A2 2 0 0 1 17.5 22H4a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2h2.76a2 2 0 0 0 1.79-1.11L12 2a3.13 3.13 0 0 1 3 3.88Z"/>',
+        'thumb-down' => '<path d="M17 14V2"/><path d="M9 18.12 10 14H4.17a2 2 0 0 1-1.92-2.56l2.33-8A2 2 0 0 1 6.5 2H20a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-2.76a2 2 0 0 0-1.79 1.11L12 22a3.13 3.13 0 0 1-3-3.88Z"/>',
+        'arrow-out' => '<path d="M7 17 17 7"/><path d="M8 7h9v9"/>',
+    ];
+    return '<svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' . $paths[$name] . '</svg>';
+}
+
 function decision_form(string $field, int $id): string
 {
     return '<form method="post" class="decide" data-busy="Saving…"><input type="hidden" name="csrf" value="' . h(csrf_token()) . '"><input type="hidden" name="action" value="decide">'
         . '<input type="hidden" name="' . h($field) . '" value="' . $id . '">'
-        . '<button class="wide" name="decision" value="yes" type="submit">Save to buy</button>'
-        . '<button class="secondary" name="decision" value="good" type="submit">Good pick</button>'
-        . '<button class="secondary no-toggle" type="button">Not for me</button>'
-        . '<div class="no-box" hidden><label>Why not? (optional) <input name="reason" placeholder="Too boxy, wrong colour, too dressy"></label><button name="decision" value="no" type="submit">Send</button></div></form>';
+        . '<button class="save" name="decision" value="yes" type="submit">Save to buy</button>'
+        . '<span class="quick"><button class="quiet" name="decision" value="good" type="submit">' . icon('thumb-up') . 'Good pick</button>'
+        . '<button class="quiet no-toggle" type="button">' . icon('thumb-down') . 'Not for me</button></span>'
+        . '<div class="no-box" hidden><input name="reason" aria-label="Why not? (optional)" placeholder="Why not? (optional)"><button name="decision" value="no" type="submit">Send</button></div></form>';
 }
 
 function render_product_card(array $item, string $extra = ''): void
@@ -168,22 +181,26 @@ function render_product_card(array $item, string $extra = ''): void
         $label .= ' at ' . $retailer;
     }
 
-    echo '<article class="card">';
+    $badges = (!empty($item['on_sale']) ? '<span class="badge sale">Sale</span>' : '')
+        . (!empty($item['explore']) ? '<span class="badge">New idea</span>' : '');
+
+    echo '<article class="card"><div class="card-photo">';
     if ($image !== '') {
         echo '<a href="' . $url . '" target="_blank" rel="noopener noreferrer" tabindex="-1" aria-hidden="true"><img src="' . h($image) . '" alt="" loading="lazy" referrerpolicy="no-referrer"></a>';
     } else {
         echo '<div class="no-image">' . h($label) . '</div>';
     }
-    echo '<div class="card-body">';
-    echo '<p class="eyebrow">' . h($label)
-        . (!empty($item['on_sale']) ? ' <span class="badge sale">Sale</span>' : '')
-        . (!empty($item['explore']) ? ' <span class="badge">New idea</span>' : '') . '</p>';
-    echo '<h3><a href="' . $url . '" target="_blank" rel="noopener noreferrer">' . h($title) . '</a></h3>';
-    echo '<p class="price">' . h(money(isset($item['price']) ? (float) $item['price'] : null, $item['currency'] ?? null));
+    echo $badges !== '' ? '<p class="badges">' . $badges . '</p></div>' : '</div>';
+    echo '<div class="card-body"><div class="card-top"><div class="card-source"><p class="eyebrow">' . h($label) . '</p>';
+    if ($url !== '') {
+        echo '<a class="view-link" href="' . $url . '" target="_blank" rel="noopener noreferrer">View in shop ' . icon('arrow-out') . '</a>';
+    }
+    echo '</div><p class="price">' . h(money(isset($item['price']) ? (float) $item['price'] : null, $item['currency'] ?? null));
     if (!empty($item['compare_at_price']) && !empty($item['price']) && (float) $item['compare_at_price'] > (float) $item['price']) {
         echo ' <span class="was">' . h(money((float) $item['compare_at_price'], $item['currency'] ?? null)) . '</span>';
     }
-    echo '</p>';
+    echo '</p></div>';
+    echo '<h3><a href="' . $url . '" target="_blank" rel="noopener noreferrer">' . h($title) . '</a></h3>';
     if (!empty($item['price_drop'])) {
         echo '<p class="price-drop' . (!empty($item['new_drop']) ? ' fresh' : '') . '">' . h($item['price_drop']) . '</p>';
     }
@@ -202,10 +219,7 @@ function render_product_card(array $item, string $extra = ''): void
     if ($stock !== '') {
         echo '<p class="price-drop">' . h($stock) . '</p>';
     }
-    if ($url !== '') {
-        echo '<a class="shop-link" href="' . $url . '" target="_blank" rel="noopener noreferrer">View in shop</a>';
-    }
-    echo $extra;
+    echo $extra !== '' ? '<div class="card-actions">' . $extra . '</div>' : '';
     echo '</div></article>';
 }
 
@@ -296,6 +310,27 @@ function render_feedback_row(array $row): void
     }
     echo '</select></label><label>Reason for Not for me<input name="reason" maxlength="500" value="' . h($row['decision'] === 'no' ? (string) $row['reason'] : '') . '"></label><button type="submit">Save</button></form></details>';
     echo form_start('undo_feedback') . '<input type="hidden" name="feedback_id" value="' . $id . '"><button class="secondary small" type="submit">Undo</button></form></td></tr>';
+}
+
+/** Links to newer and older pages of responses, and to those past the age cut-off. */
+function render_feedback_pager(array $list, array $here): void
+{
+    $link = fn(array $query, string $label) => '<a class="shop-link" href="' . h(feedback_url($query) . '#responses') . '">' . h($label) . '</a>';
+    $out = [];
+    if ($list['page'] > 1) {
+        $out[] = $link(['p' => $list['page'] - 1] + $here, 'Newer');
+    }
+    if ($list['pages'] > 1) {
+        $out[] = '<span class="reason">Page ' . $list['page'] . ' of ' . $list['pages'] . '</span>';
+    }
+    if ($list['page'] < $list['pages']) {
+        $out[] = $link(['p' => $list['page'] + 1] + $here, 'Older');
+    } elseif ($list['hidden']) {
+        $out[] = $link(['older' => true, 'p' => $list['older_page']] + $here, 'Show ' . $list['hidden'] . ' older than ' . FEEDBACK_RECENT_DAYS . ' days');
+    }
+    if ($out) {
+        echo '<nav class="pager" aria-label="Pages of responses">' . implode('', $out) . '</nav>';
+    }
 }
 
 function render_errors(array $entries, bool $open): void

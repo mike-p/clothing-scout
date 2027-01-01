@@ -436,7 +436,7 @@ struct Departure {
         switch decision {
         case "yes": (text, symbol, colour, toRight) = ("Saved to Shortlist", "bookmark.fill", ScoutTheme.accent, true)
         case "good": (text, symbol, colour, toRight) = ("Good pick", "hand.thumbsup.fill", ScoutTheme.accent, true)
-        case "no": (text, symbol, colour, toRight) = ("Not for me", "xmark", ScoutTheme.sale, false)
+        case "no": (text, symbol, colour, toRight) = ("Not for me", "hand.thumbsdown.fill", ScoutTheme.sale, false)
         default: (text, symbol, colour, toRight) = ("Removed", "bookmark.slash.fill", ScoutTheme.sale, false)
         }
     }

@@ -192,7 +192,11 @@ function job_spawn(string $key, string $id): bool
     if ($php === '') {
         return false;
     }
-    exec('nohup ' . escapeshellarg($php) . ' ' . escapeshellarg(__DIR__ . '/job-worker.php') . ' ' . escapeshellarg($key) . ' ' . escapeshellarg($id) . ' > /dev/null 2>&1 < /dev/null &');
+    // A process the host kills cannot report it, so a small shell waits for it and does. Its last output is kept.
+    $script = 'umask 077; "$1" "$2" "$3" "$4" > "$5" 2>&1; code=$?; [ "$code" -eq 0 ] || printf \'{"at":"%s","job":"%s","kind":"failure","detail":"The background process ended with exit status %s (137: killed, 139: crashed).","request":"","trace":[]}\n\' "$(date -u +%Y-%m-%dT%H:%M:%S+00:00)" "$6" "$code" >> "$7"';
+    $log = error_log_path();
+    $args = ['sh', $php, __DIR__ . '/job-worker.php', $key, $id, dirname($log) . '/' . $key . '.out', JOBS[$key]['name'], $log];
+    exec('nohup sh -c ' . escapeshellarg($script) . ' ' . implode(' ', array_map('escapeshellarg', $args)) . ' > /dev/null 2>&1 < /dev/null &');
     for ($i = 0; $i < 30; $i++) {
         if ((job_get($key)['state'] ?? '') !== 'queued') {
             return true;

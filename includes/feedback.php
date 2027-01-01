@@ -7,6 +7,9 @@ const TWEAK_REVIEW_EVERY = 5;
 const TWEAK_REVIEW_GAP = 900;
 /** A trait scoring at least this much is left alone when no reason is given. */
 const FEEDBACK_LIKED_SCORE = 0.5;
+const FEEDBACK_PAGE_SIZE = 20;
+/** Older responses are left off the list unless asked for. They are all kept. */
+const FEEDBACK_RECENT_DAYS = 30;
 
 function feedback_all(?string $decision = null): array
 {
@@ -24,6 +27,40 @@ function feedback_all(?string $decision = null): array
         $row['unclear'] = feedback_unclear($row);
     }
     return $rows;
+}
+
+/** One page of responses for the website, newest first. */
+function feedback_page(array $rows, int $page, bool $older, ?int $now = null): array
+{
+    $cutoff = ($now ?? time()) - FEEDBACK_RECENT_DAYS * 86400;
+    $recent = array_values(array_filter($rows, fn($row) => (int) strtotime((string) $row['created_at']) >= $cutoff));
+    $list = $older ? $rows : $recent;
+    $pages = max(1, (int) ceil(count($list) / FEEDBACK_PAGE_SIZE));
+    $page = max(1, min($page, $pages));
+    return [
+        'rows' => array_slice($list, ($page - 1) * FEEDBACK_PAGE_SIZE, FEEDBACK_PAGE_SIZE),
+        'page' => $page,
+        'pages' => $pages,
+        'hidden' => count($rows) - count($list),
+        // Where the first hidden response falls once they are all listed.
+        'older_page' => intdiv(count($list), FEEDBACK_PAGE_SIZE) + 1,
+    ];
+}
+
+/** The list address for a filter, page and age setting. */
+function feedback_url(array $query): string
+{
+    $keep = [];
+    if (is_string($query['show'] ?? null) && isset(FEEDBACK_LABELS[$query['show']])) {
+        $keep['show'] = $query['show'];
+    }
+    if (!empty($query['older'])) {
+        $keep['older'] = 1;
+    }
+    if ((int) ($query['p'] ?? 0) > 1) {
+        $keep['p'] = (int) $query['p'];
+    }
+    return scout_url('feedback') . ($keep ? '?' . http_build_query($keep) : '');
 }
 
 function feedback_find(int $id): ?array

@@ -11,3 +11,4 @@ data/production-config.php
 data/cron.log
 .DS_Store
 __pycache__/
+.env

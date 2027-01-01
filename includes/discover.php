@@ -266,7 +266,7 @@ function discover_nearby_brands(int $count = 4): int
                 $rows[] = $row;
             }
         }
-        $store($url, catalog_mark_retailer($rows));
+        $store($url, catalog_credit_makers(catalog_mark_retailer($rows), (string) $picked[$url]));
     });
     http_read_many(array_keys($html), function (array $page, string $url) use ($html, $store, &$problem): void {
         $from = rtrim($url, '/');

@@ -5,7 +5,8 @@ declare(strict_types=1);
 /** Something I might wear: menswear, from a brand I have not hidden. */
 function catalog_suits_me(array $row): bool
 {
-    return catalog_fits_department($row) && (empty($row['brand']) || !brand_is_blocked((string) $row['brand']));
+    return catalog_fits_department($row) && (empty($row['brand']) || !brand_is_blocked((string) $row['brand']))
+        && (empty($row['retailer']) || !brand_is_blocked((string) $row['retailer']));
 }
 
 /** Something I could also buy now: in stock and within my prices. */
@@ -230,7 +231,7 @@ function catalog_fetch_shopify(array $shop, int $page = 1, int $limit = 50): arr
         }
         unset($product);
     }
-    return ['ok' => true, 'products' => catalog_mark_retailer($products), 'source' => $source, 'status' => $response['status']];
+    return ['ok' => true, 'products' => catalog_credit_makers(catalog_mark_retailer($products), (string) $shop['name']), 'source' => $source, 'status' => $response['status']];
 }
 
 function catalog_shopify_currency(string $base): string
@@ -252,6 +253,93 @@ function catalog_mark_retailer(array $products): array
         unset($product);
     }
     return $products;
+}
+
+/** Different makers a shop must list, besides itself, before titles are read for the maker. */
+const CATALOG_MULTI_BRAND = 3;
+
+/**
+ * Some multi-brand shops give their own name as the brand on part of their stock.
+ * Credit the maker instead, but only when the title starts with a maker some shop has
+ * already named. Anything less certain stays with the shop.
+ */
+function catalog_credit_makers(array $products, string $shopName): array
+{
+    if (!$products) {
+        return $products;
+    }
+    $host = suggestions_shop_host(reset($products));
+    $unnamed = fn(string $brand, string $at, string $name) => trim($brand) === '' || catalog_own_label($brand, $name, $at);
+    if (!array_filter($products, fn($p) => $unnamed((string) ($p['brand'] ?? ''), $host, $shopName))) {
+        return $products;
+    }
+
+    $makers = [];
+    $here = [];
+    $stored = db()->query("SELECT p.url, p.brand, s.name AS shop_name FROM products p LEFT JOIN shops s ON s.id = p.shop_id WHERE p.brand != ''")->fetchAll();
+    foreach (array_merge($stored, $products) as $row) {
+        $brand = trim((string) ($row['brand'] ?? ''));
+        $at = suggestions_shop_host($row);
+        $name = (string) ($row['shop_name'] ?? ($at === $host ? $shopName : ''));
+        $key = suggestions_brand_key($brand);
+        if (strlen($key) < 3 || $unnamed($brand, $at, $name)) {
+            continue;
+        }
+        $makers[$key] ??= $brand;
+        if ($at === $host) {
+            $here[$key] = true;
+        }
+    }
+    if (count($here) < CATALOG_MULTI_BRAND) {
+        return $products;
+    }
+
+    foreach ($products as &$product) {
+        if (!$unnamed((string) ($product['brand'] ?? ''), $host, $shopName)) {
+            continue;
+        }
+        $maker = catalog_maker_in_title((string) ($product['title'] ?? ''), $makers);
+        if ($maker !== '') {
+            $product['brand'] = $maker;
+            $product['retailer'] = $shopName !== '' ? $shopName : $host;
+        }
+    }
+    unset($product);
+    return $products;
+}
+
+/** Whether a brand is just the shop's own name, going by its name or its web address. */
+function catalog_own_label(string $brand, string $shopName, string $host): bool
+{
+    $brand = suggestions_brand_key($brand);
+    foreach ([suggestions_brand_key($shopName), suggestions_brand_key(explode('.', $host)[0])] as $shop) {
+        if ($brand !== '' && $shop !== '' && (str_starts_with($brand, $shop) || str_starts_with($shop, $brand))) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/** The longest known maker whose whole name opens the title. Collaborations are left alone. */
+function catalog_maker_in_title(string $title, array $makers): string
+{
+    $words = fn(string $text) => preg_split('/[^\p{L}\p{N}&×]+/u', str_replace(['.', "'", '’'], '', mb_strtolower($text)), -1, PREG_SPLIT_NO_EMPTY) ?: [];
+    $titleWords = $words($title);
+    $best = '';
+    $bestLength = 0;
+    foreach ($makers as $maker) {
+        $name = $words($maker);
+        $length = count($name);
+        // A title that is only a name is a link to the brand, not an item.
+        if ($length <= $bestLength || count($titleWords) <= $length || array_slice($titleWords, 0, $length) !== $name) {
+            continue;
+        }
+        if (in_array($titleWords[$length], ['x', '×'], true)) {
+            continue;
+        }
+        [$best, $bestLength] = [$maker, $length];
+    }
+    return $best;
 }
 
 function catalog_extract_json_ld(string $html): array
@@ -570,7 +658,7 @@ function catalog_confirm_hat(array $product): array
     }
     $json = claude_json(
         'Look at this hat. Return {"bobble":true} only if the hat has a bobble or pom-pom on top. Otherwise return {"bobble":false}.',
-        [$image, 'Title: ' . ($product['title'] ?? '')],
+        [$image, ['type' => 'text', 'text' => 'Title: ' . ($product['title'] ?? '')]],
         80
     );
     if (!is_array($json) || !array_key_exists('bobble', $json)) {

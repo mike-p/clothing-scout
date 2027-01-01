@@ -130,6 +130,20 @@ spacing:
   page-margin: 16px
 ```
 
+## Website item cards (Suggestions, Sales, Shortlist)
+
+Taken from the Stitch screen `suggestions-editorial-list/SuggestionsEditorialList.html`. These pages are one column, at most 840px wide. Each card lies on its side: a 190px photo on white with the Sale and New idea pills over its top corner, then the shop name with **View in shop ↗** beside it and the price at the right, the title, the scout's reason, and a hairline above the answers. **Save to buy** is the filled pill; **Good pick** and **Not for me** are quiet buttons with thumb-up and thumb-down icons. "Why not?" opens as one line with **Send**. At 700px and narrower the photo goes on top, Save to buy spans the card and the other two sit side by side below it.
+
+**Hover:** filled buttons darken to `#1d2b24`, outlined buttons take an ink border, quiet buttons gain a paper background and **View in shop** is underlined. Disabled buttons do not change.
+
+On Suggestions, the title panel has an underlined **Give the scout feedback** link under its line of text. It goes to the note box below the cards and puts the cursor in it.
+
+## Website header and Feedback
+
+The header shows the 32px app icon beside **Clothing scout**; the same icon is the favicon (`assets/favicon.ico`, `assets/icon.png`) and the home-screen icon (`assets/apple-touch-icon.png`). On Feedback, **Recent errors** has a small outlined **Clear** button above the list, shown only when there are errors.
+
+The site keeps its own serif type and app icon in place of the mock's web fonts and hanger mark. The iPhone app keeps its layout and uses the matching SF Symbols (`hand.thumbsup`, `hand.thumbsdown`, `arrow.up.right`).
+
 ## Elevation & Depth
 
 Depth is conveyed through **low-contrast warm outlines** (`1px solid #ddd4c8`) and subtle tonal separation between the `#f6f1ea` paper canvas and `#fffdf9` cards—never heavy drop shadows. Sticky top navigation bars and the bottom iOS tab bar use solid `#fffdf9` surfaces with a crisp `#ddd4c8` hairline divider, avoiding glassmorphic blur so the paper aesthetic stays tactile and grounded.

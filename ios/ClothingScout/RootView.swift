@@ -343,7 +343,12 @@ struct ItemCard: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             if let url = URL(string: card.url), !card.url.isEmpty {
-                Button(card.label.isEmpty ? "View in shop" : "View at \(card.label)") { openURL(url) }
+                Button { openURL(url) } label: {
+                    HStack(spacing: 4) {
+                        Text(card.label.isEmpty ? "View in shop" : "View at \(card.label)")
+                        Image(systemName: "arrow.up.right").imageScale(.small).accessibilityHidden(true)
+                    }
+                }
                     .font(ScoutTheme.label(13))
                     .foregroundStyle(ScoutTheme.accent)
                     .buttonStyle(.borderless)
@@ -379,7 +384,7 @@ struct ItemCard: View {
         .swipeActions(edge: .trailing, allowsFullSwipe: true) {
             if mode == .decide {
                 // Not destructive: the card waits in place while it asks why, and stays if that is cancelled.
-                Button("Not for me") { asking = true }
+                Button("Not for me", systemImage: "hand.thumbsdown") { asking = true }
                     .tint(ScoutTheme.sale)
             } else {
                 Button("Remove", role: .destructive) { onSwipe("remove") }
@@ -399,9 +404,9 @@ struct ItemCard: View {
                 Button("Save to buy") { onAnswer("yes", "") }
                     .buttonStyle(ScoutPrimaryButton())
                 HStack {
-                    Button("Good pick") { onAnswer("good", "") }
+                    Button("Good pick", systemImage: "hand.thumbsup") { onAnswer("good", "") }
                         .buttonStyle(ScoutSecondaryButton())
-                    Button("Not for me") { asking = true }
+                    Button("Not for me", systemImage: "hand.thumbsdown") { asking = true }
                         .buttonStyle(ScoutSecondaryButton())
                 }
             } else {
