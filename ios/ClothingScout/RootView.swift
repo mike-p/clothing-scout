@@ -103,7 +103,6 @@ struct CardList: View {
     let title: String
     let cards: [Card]
     let mode: CardMode
-    @State private var wide = true
     @State private var tops = CardTops()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -111,9 +110,17 @@ struct CardList: View {
         NavigationStack {
             ScrollViewReader { proxy in
             List {
-                Text(title)
-                    .font(ScoutTheme.display(28))
-                    .foregroundStyle(ScoutTheme.ink)
+                HStack {
+                    Text(title)
+                        .font(ScoutTheme.display(28))
+                        .foregroundStyle(ScoutTheme.ink)
+                    Spacer(minLength: 12)
+                    // Small while there are picks to look at, so they come first. The full button is for an empty list.
+                    if title == "Suggestions", !cards.isEmpty, !store.searching {
+                        Button { store.generate() } label: { HStack(spacing: 6) { Image(systemName: "sparkles"); Text("Get more") } }
+                            .buttonStyle(ScoutSmallButton())
+                    }
+                }
                     .listRowBackground(Color.clear)
                     .listRowSeparator(.hidden)
                     .rowSpacing(top: 8, bottom: 4)
@@ -134,25 +141,20 @@ struct CardList: View {
                             .listRowBackground(Color.clear)
                             .listRowSeparator(.hidden)
                             .rowSpacing(top: 8, bottom: 8)
-                    } else {
-                        Toggle("Search the wider web", isOn: $wide)
-                            .font(ScoutTheme.body())
-                            .foregroundStyle(ScoutTheme.ink)
-                            .tint(ScoutTheme.accent)
-                            .cardRow()
-                        Button("Get suggestions") { store.generate(wide: wide) }
+                    } else if cards.isEmpty {
+                        Button("Get suggestions") { store.generate() }
                             .buttonStyle(ScoutPrimaryButton())
                             .listRowBackground(Color.clear)
                             .listRowSeparator(.hidden)
-                        .rowSpacing(top: 8, bottom: 8)
+                            .rowSpacing(top: 8, bottom: 8)
                     }
                     if !cards.isEmpty {
-                        Text("Swipe right to save · left to pass")
-                            .font(ScoutTheme.body(13))
+                        Text("Swipe right to save, left to pass.")
+                            .font(ScoutTheme.body())
                             .foregroundStyle(ScoutTheme.muted)
                             .listRowBackground(Color.clear)
                             .listRowSeparator(.hidden)
-                        .rowSpacing(top: 8, bottom: 8)
+                            .rowSpacing(top: 0, bottom: 8)
                     }
                 }
                 if title == "Sales" { SalesTools() }

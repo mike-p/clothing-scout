@@ -83,6 +83,19 @@ struct ScoutPrimaryButton: ButtonStyle {
     }
 }
 
+/// Sits beside a title.
+struct ScoutSmallButton: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(ScoutTheme.label(14))
+            .foregroundStyle(.white)
+            .padding(.horizontal, 16)
+            .frame(minHeight: 44)
+            .background(ScoutTheme.accent.opacity(configuration.isPressed ? 0.85 : 1))
+            .clipShape(Capsule())
+    }
+}
+
 struct ScoutSecondaryButton: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label

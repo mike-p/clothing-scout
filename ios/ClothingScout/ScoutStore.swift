@@ -170,8 +170,9 @@ final class ScoutStore: ObservableObject {
         enqueue(QueuedAction(id: UUID().uuidString, type: "unlike", suggestionId: card.id))
     }
 
-    func generate(wide: Bool) {
-        enqueue(QueuedAction(id: UUID().uuidString, type: "generate", wide: wide))
+    /// Always looks beyond the shops I follow, as that is where new ones come from.
+    func generate() {
+        enqueue(QueuedAction(id: UUID().uuidString, type: "generate", wide: true))
     }
 
     func tweak(_ tweak: Tweak, apply: Bool) {

@@ -148,10 +148,7 @@ if ($page === 'suggestions') {
         echo '<div class="stack searching" role="status"><p>Finding suggestions in the background. You can use the rest of the scout while it works.</p>';
         echo '<a class="shop-link" href="' . h(scout_url('suggestions')) . '" hidden data-show-new>Show new suggestions</a></div></div>';
     } else {
-        echo '<form method="post" class="stack" data-busy="Starting…"><input type="hidden" name="csrf" value="' . h(csrf_token()) . '"><input type="hidden" name="action" value="generate">';
-        if (claude_available()) {
-            echo '<label class="check"><input type="checkbox" name="wide" value="1" checked> Search the wider web</label>';
-        }
+        echo '<form method="post" class="stack" data-busy="Starting…"><input type="hidden" name="csrf" value="' . h(csrf_token()) . '"><input type="hidden" name="action" value="generate"><input type="hidden" name="wide" value="1">';
         echo '<button type="submit">Get suggestions</button></form></div>';
     }
     render_note_form();
