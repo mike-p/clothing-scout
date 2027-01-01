@@ -8,8 +8,16 @@ if (isset($_GET['api'])) {
     api_handle((string) $_GET['api']);
 }
 
+$page = scout_page();
+
+// Old ?page= links, such as bookmarks, move to the readable address.
+if (isset($_GET['page'], SCOUT_PAGES[$page]) && $_SERVER['REQUEST_METHOD'] === 'GET') {
+    $query = array_diff_key($_GET, ['page' => 1]);
+    header('Location: ' . scout_url($page) . ($query ? '?' . http_build_query($query) : ''), true, 301);
+    exit;
+}
+
 auth_start();
-$page = (string) ($_GET['page'] ?? 'suggestions');
 
 if ($page === 'logout') {
     auth_logout();
@@ -248,7 +256,7 @@ if ($page === 'feedback') {
     $rows = feedback_all($filter);
     echo '<section class="panel"><h2>Your responses</h2><p class="filters">';
     foreach (['' => 'All'] + FEEDBACK_LABELS as $key => $label) {
-        $href = scout_url('feedback') . ($key !== '' ? '&show=' . $key : '');
+        $href = scout_url('feedback') . ($key !== '' ? '?show=' . $key : '');
         echo '<a href="' . h($href) . '"' . ((string) $filter === $key ? ' class="active" aria-current="true"' : '') . '>' . h($label) . '</a>';
     }
     echo '</p>';
