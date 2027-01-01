@@ -180,6 +180,21 @@ product_decide($first, 'no', 'hmm');
 check('unclear reason flagged', feedback_all()[0]['unclear'], true);
 check('unclear reason changes nothing', $near(preference_effective('brand:folk')), 0.0);
 
+// A pass with no reason spares well-liked traits.
+$passScore = fn(string $tag) => $near(preference_effective($tag));
+preference_bump('type:jumper', 2.0);
+preference_bump('colour:olive', 0.3);
+$passed = ['url' => 'https://shop.test/pass', 'title' => 'Olive Jumper'];
+record_feedback(null, $passed, 'no');
+check('no reason keeps a liked trait', $passScore('type:jumper'), 2.0);
+check('no reason marks down the rest', $passScore('colour:olive'), -0.1);
+$passId = (int) feedback_all()[0]['id'];
+feedback_correct($passId, 'yes', '');
+feedback_correct($passId, 'no', '');
+check('correcting to no judges without the old answer', [$passScore('type:jumper'), $passScore('colour:olive')], [2.0, -0.1]);
+feedback_undo($passId);
+check('undo leaves a spared trait alone', [$passScore('type:jumper'), $passScore('colour:olive')], [2.0, 0.3]);
+
 tweak_add('scores', 'More Folk', 'Test', ['scores' => ['brand:folk' => 1.0]]);
 tweak_decide(1, true);
 tweak_decide(1, true);

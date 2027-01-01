@@ -5,6 +5,8 @@ declare(strict_types=1);
 const FEEDBACK_LABELS = ['yes' => 'Save to buy', 'good' => 'Good pick', 'no' => 'Not for me'];
 const TWEAK_REVIEW_EVERY = 5;
 const TWEAK_REVIEW_GAP = 900;
+/** A trait scoring at least this much is left alone when no reason is given. */
+const FEEDBACK_LIKED_SCORE = 0.5;
 
 function feedback_all(?string $decision = null): array
 {
@@ -115,7 +117,12 @@ function feedback_correct(int $id, string $decision, string $reason): ?string
     }
     $reason = $decision === 'no' ? mb_substr(trim($reason), 0, 500) : '';
     $product = feedback_product($row);
-    [$weights, $interpretation] = feedback_learn($product, $decision, $reason);
+    // Judge what is well liked without the response being replaced.
+    $replacing = [];
+    foreach (feedback_weights($row) as $tag => $delta) {
+        $replacing[$tag] = preference_decayed((float) $delta, (string) $row['created_at']);
+    }
+    [$weights, $interpretation] = feedback_learn($product, $decision, $reason, 1.0, $replacing);
     feedback_relearn($row, $decision, $reason, $weights, $interpretation);
     if (!empty($row['suggestion_id'])) {
         $price = $decision === 'yes' ? ($product['price'] ?? null) : null;

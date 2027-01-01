@@ -55,18 +55,21 @@ iPhone app:
 - Input radius: 10px
 - Button radius: pill
 - Card grid: as many columns as fit, minimum 230px, 16px gap
-- Card photo on desktop: 240px tall, cropped to fill
-- Card photo on a narrow screen: 4:5, up to 420px tall
+- Card photo: a 4:5 frame on white, shown whole
 - Panel padding: 20px, 16px on a narrow screen
 - Main page padding: 28px top, 64px bottom
 
-The app uses the same 16px card. Photos sit whole in a 4:5 frame on white, so nothing is trimmed.
+The app uses the same 16px card and photo frame.
 
 ## Website components
 
 **Header.** Sticky cream bar. Brand on the left. Navigation: Suggestions, Sales, Shortlist, Shops, Feedback, Profile, Log out. The current page is ink; the others are muted. A red count badge marks new suggestions, price drops, or tweaks. A green dot means a search is running.
 
 **Item card.** Photo, brand line, sale or new-idea badge, title, price, struck-through previous price, price-drop note, scout reason, other sale colours, then a shop link. Save to buy is the full-width green button. Good pick and Not for me sit side by side as outlined buttons. Not for me opens an optional reason field and a Send button.
+
+**Answering a card.** The buttons give way to a short confirmation, green or brick red. The card slides right for a yes and left for a no or a removal, then the others move up. With reduced motion, the slide is turned off.
+
+**Suggestions.** A slim header with the title, how many are left and Get more. The note box sits below the cards.
 
 **Buttons.** Primary is green with white text. Secondary is transparent with an ink outline. Shop link is an outlined green pill that fills green on hover.
 
@@ -90,7 +93,7 @@ The app uses the same 16px card. Photos sit whole in a 4:5 frame on white, so no
 
 **Item row.** Photo, brand, title, price, previous price, price drop, reason, other colours, shop link, then the same three buttons. Not for me opens an optional reason and Send.
 
-**Swipes on Suggestions and Sales.** Keep the buttons. Swipe left to right to Save to buy. Swipe right to left to Not for me, which opens the optional reason.
+**Swipes on Suggestions and Sales.** Keep the buttons. Swipe left to right to Save to buy. Swipe right to left to Not for me, which opens the optional reason. On Shortlist, swipe right to left to Remove.
 
 **Sales and Shortlist.** Check shops now or Check prices now sits above the items. Shortlist items have Remove, and a row sets the price-drop email.
 

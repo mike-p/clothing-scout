@@ -9,7 +9,7 @@ A private personal shopper for clothes. It learns your style, looks across shops
 - **Learns from your answers.** Every item has three options:
   - **Save to buy** adds it to your Shortlist and is the strongest sign you like it.
   - **Good pick** says the scout was on track, even though you won't buy it.
-  - **Not for me** turns it down, with an optional reason. When you give a reason, Claude looks at the product photo as well as the description.
+  - **Not for me** turns it down, with an optional reason. Without one, it marks down the item's traits a little but leaves the ones you like as they are. When you give a reason, Claude looks at the product photo as well as the description.
 - **Shows what it learned.** The Feedback page lists every response and the scores it changed. You can correct or undo any of them.
 - **Suggests tweaks.** After every few responses, Claude reviews your feedback for mistakes and patterns. A badge on the Feedback tab shows when there are tweaks to apply or dismiss.
 - **Forgives old opinions.** Preferences fade over time, so a brand you turned down can come back months later. You can still hide a brand for good on the Profile page.
@@ -29,6 +29,30 @@ Every item links to the shop's own page, where you buy it.
 - Product details and prices come from the shops' own websites.
 - A weekly check refreshes shop listings and Shortlist prices. Asking for suggestions also refreshes shops that haven't been checked for a few days.
 - Without Claude, the scout still reads shops and ranks items using your saved preferences.
+
+## How the code fits together
+
+The website is plain PHP with a SQLite database and no framework. The iPhone app is SwiftUI and talks to the same site.
+
+| Part | Where |
+| --- | --- |
+| Website pages | `index.php`, `includes/view.php`, `assets/` |
+| App requests (`?api=...`) | `includes/api.php` |
+| What you can do, shared by the website and app | `includes/actions.php` |
+| Reading shops and listings | `includes/http.php`, `catalog.php`, `listing.php`, `shops.php` |
+| Finding new brands and other shops | `includes/discover.php`, `stockists.php` |
+| Choosing suggestions and sales | `includes/suggestions.php`, `sales.php` |
+| Learning your taste | `includes/preferences.php`, `feedback.php`, `notes.php`, `history.php`, `sizes.php`, `prices.php` |
+| Claude calls and usage limits | `includes/claude.php` |
+| Background searches and reviews | `includes/jobs.php`, `job-worker.php` |
+| Weekly check and price emails | `cron.php`, `includes/watch.php`, `alerts.php` |
+| Database tables | `db_migrate` in `includes/db.php` |
+| iPhone app | `ios/ClothingScout/` (the site address is in `APIClient.swift`) |
+| Look and feel | [DESIGN.md](DESIGN.md) |
+
+A search gathers items from shops, drops what does not suit, scores the rest in code, then asks Claude to choose from a shortlist of up to 40 and to search the web. It runs in a separate process where the host allows it.
+
+The app saves each answer on the phone first and sends it when it can.
 
 ## Running it locally
 
@@ -71,7 +95,7 @@ The live app is at [https://mike-p.co.uk/clothing-scout/](https://mike-p.co.uk/c
 
 The iPhone app uses the same site. It signs in with your scout password, then unlocks with Face ID. It has the same pages and actions as the website: Shops has its own tab, and Feedback, Brands, updates, preference scores, wardrobe history and recent errors open from Profile. It keeps the last copy of each page, and sends saved answers when the phone is back online. Open `ios/ClothingScout.xcodeproj` in Xcode to install it. Xcode is required.
 
-1. Copy `.deploy.env.example` to `.deploy.env` and fill in the SFTP login.
+1. Copy `.deploy.env.example` to `.deploy.env` and fill in the SFTP login. The script needs Python's `paramiko` (`pip3 install paramiko`).
 2. Upload with `python3 scripts/deploy-sftp.py`. It runs the checks, saves a copy of the live database in `data/` (which git ignores), uploads only what changed, and puts the old version back if the site stops loading. Add `--dry-run` to see what would change.
 3. Put `config.php` on the server once.
 4. A weekly cron calls `/clothing-scout/cron.php` on Mondays at 06:15.

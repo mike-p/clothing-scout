@@ -143,27 +143,25 @@ if ($page === 'suggestions') {
     if ($outcome !== '') {
         echo '<p class="flash">' . h($outcome) . '</p>';
     }
-    echo '<section class="panel"><div class="row"><div><h1>Suggestions</h1><p>Save to buy adds an item to your Shortlist. Good pick means the scout was on track. Every answer helps it learn your taste.</p></div>';
+    echo '<section class="panel"><div class="row tight"><div><h1>Suggestions</h1><p>' . ($pending ? count($pending) . ' to look at. Every answer helps the scout learn.' : 'Get a batch to see what the scout finds for you.') . '</p></div>';
     if ($searching) {
         echo '<div class="stack searching" role="status"><p>Finding suggestions in the background. You can use the rest of the scout while it works.</p>';
         echo '<a class="shop-link" href="' . h(scout_url('suggestions')) . '" hidden data-show-new>Show new suggestions</a></div></div>';
     } else {
         echo '<form method="post" class="stack" data-busy="Starting…"><input type="hidden" name="csrf" value="' . h(csrf_token()) . '"><input type="hidden" name="action" value="generate"><input type="hidden" name="wide" value="1">';
-        echo '<button type="submit">Get suggestions</button></form></div>';
+        echo '<button type="submit">' . ($pending ? 'Get more' : 'Get suggestions') . '</button></form></div>';
     }
-    render_note_form();
     echo '</section>';
-    if (!$pending) {
-        if (!$searching) {
-            echo '<p class="empty">No open suggestions. Get a batch to see what the scout finds for you.</p>';
-        }
-    } else {
+    if ($pending) {
         echo '<div class="grid">';
         foreach ($pending as $item) {
             render_product_card($item, decision_form('suggestion_id', (int) $item['id']));
         }
         echo '</div>';
     }
+    echo '<section class="panel">';
+    render_note_form();
+    echo '</section>';
     render_footer();
     exit;
 }
@@ -185,7 +183,7 @@ if ($page === 'liked') {
     } else {
         echo '<div class="grid">';
         foreach ($liked as $item) {
-            $extra = '<form method="post" class="decide single"><input type="hidden" name="csrf" value="' . h(csrf_token()) . '"><input type="hidden" name="action" value="unlike"><input type="hidden" name="suggestion_id" value="' . (int) $item['id'] . '"><button class="secondary" type="submit">Remove</button></form>';
+            $extra = '<form method="post" class="decide single" data-busy="Removing…"><input type="hidden" name="csrf" value="' . h(csrf_token()) . '"><input type="hidden" name="action" value="unlike"><input type="hidden" name="suggestion_id" value="' . (int) $item['id'] . '"><button class="secondary" type="submit">Remove</button></form>';
             render_product_card($item, $extra);
         }
         echo '</div>';

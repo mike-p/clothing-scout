@@ -401,8 +401,11 @@ function feedback_interpret(array $product, string $reason): ?array
     return ['tags' => $tags, 'summary' => mb_substr(trim((string) ($json['summary'] ?? '')), 0, 240)];
 }
 
-/** Work out which traits a response should change. Returns [weights, interpretation]. */
-function feedback_learn(array $product, string $decision, string $reason = '', float $strength = 1.0): array
+/**
+ * Work out which traits a response should change. Returns [weights, interpretation].
+ * $replacing holds the score changes of a response that is about to be taken back.
+ */
+function feedback_learn(array $product, string $decision, string $reason = '', float $strength = 1.0, array $replacing = []): array
 {
     $interpretation = '';
     if ($decision === 'yes') {
@@ -410,8 +413,9 @@ function feedback_learn(array $product, string $decision, string $reason = '', f
     } elseif ($decision === 'good') {
         $weights = array_fill_keys(product_tags($product), 0.9 * $strength);
     } elseif ($reason === '') {
-        // No reason given: a light nudge against the item's traits.
-        $weights = array_fill_keys(product_tags($product), -0.4);
+        // No reason given: a light nudge against the item's traits, sparing the well liked ones.
+        $tags = array_filter(product_tags($product), fn($tag) => preference_effective($tag) - ($replacing[$tag] ?? 0.0) < FEEDBACK_LIKED_SCORE);
+        $weights = array_fill_keys($tags, -0.4);
     } else {
         $interpreted = feedback_interpret($product, $reason);
         if ($interpreted) {
