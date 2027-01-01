@@ -127,11 +127,12 @@ function http_get_group(array $urls, int $timeout): array
 
 function http_get(string $url, int $timeout = 18): array
 {
-    if (!is_public_url($url)) {
-        return ['ok' => false, 'status' => 0, 'url' => $url, 'type' => '', 'body' => '', 'error' => 'Invalid URL'];
-    }
+    // Checked first, so a shop that is not read is never even looked up.
     if (shop_not_read($url)) {
         return ['ok' => false, 'status' => 403, 'url' => $url, 'type' => '', 'body' => '', 'error' => 'This shop is not read'];
+    }
+    if (!is_public_url($url)) {
+        return ['ok' => false, 'status' => 0, 'url' => $url, 'type' => '', 'body' => '', 'error' => 'Invalid URL'];
     }
     $ch = http_get_handle($url, $timeout);
 

@@ -71,7 +71,18 @@ php -S localhost:8080 router.php
 
 Add your Claude key to `config.php` as `anthropic_api_key`.
 
-Run `php scripts/check.php` to check the core rules. It uses a throwaway database and doesn't call Claude. Deploying runs these checks first.
+Run `php scripts/check.php` to check the core rules. It uses a throwaway database and doesn't call Claude. Deploying runs these checks first. They also load every website page from test data.
+
+## Trying a change
+
+Keep the main folder for approved work, because a deploy uploads everything in it. Try each change in its own copy:
+
+1. `python3 scripts/trial.py new NAME` copies the folder to `../clothing-scout-trials/NAME/work` and starts it at http://localhost:8081 (use `--port` if another trial has that one). The copy has Claude off and cannot be deployed.
+2. Make the change in the copy. `python3 scripts/trial.py diff NAME` shows it.
+3. Once approved, `python3 scripts/trial.py apply NAME` brings it into the main folder. If the same lines have changed there, nothing is applied.
+4. `python3 scripts/trial.py remove NAME` deletes the copy.
+
+Only one person or thread deploys at a time.
 
 ## When something fails
 
@@ -96,7 +107,7 @@ The live app is at [https://mike-p.co.uk/clothing-scout/](https://mike-p.co.uk/c
 The iPhone app uses the same site. It signs in with your scout password, then unlocks with Face ID. It has the same pages and actions as the website: Shops has its own tab, and Feedback, Brands, updates, preference scores, wardrobe history and recent errors open from Profile. It keeps the last copy of each page, and sends saved answers when the phone is back online. Open `ios/ClothingScout.xcodeproj` in Xcode to install it. Xcode is required.
 
 1. Copy `.deploy.env.example` to `.deploy.env` and set `SFTP_REMOTE_PATH` to the scout's own folder. The login is read from `../Mikes-Website/.deploy.env` if that exists; if not, fill it in here too. The script needs Python's `paramiko` (`pip3 install paramiko`).
-2. Upload with `python3 scripts/deploy-sftp.py`. It runs the checks, saves a copy of the live database in `data/` (which git ignores), uploads only what changed, and puts the old version back if the site stops loading. Add `--dry-run` to see what would change.
+2. Upload with `python3 scripts/deploy-sftp.py`. It runs the checks, saves a copy of the live database in `data/` (which git ignores), uploads only what changed, and puts the old version back if the site stops loading. Add `--dry-run` to see which lines would change. Each step is timed. After a good deploy it keeps the newest 5 database backups, plus the last one from each of the past 7 days, and removes the rest.
 3. Put `config.php` on the server once.
 4. A weekly cron calls `/clothing-scout/cron.php` on Mondays at 06:15.
 

@@ -2,7 +2,7 @@ services:
   scout:
     build: .
     ports:
-      - "8080:8080"
+      - "${SCOUT_PORT:-8080}:8080"
     volumes:
       - .:/app
       - ./config.php:/app/config.php:ro

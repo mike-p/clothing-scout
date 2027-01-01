@@ -352,6 +352,7 @@ $phoneId = (int) db()->lastInsertId();
 action_run(['type' => 'decide', 'suggestion_id' => $phoneId, 'decision' => 'good']);
 $response = feedback_all()[0];
 action_run(['type' => 'correct_feedback', 'feedback_id' => $response['id'], 'decision' => 'yes']);
+check('phone is told which responses are older', array_map(fn($days) => api_feedback(['created_at' => gmdate('c', time() - $days * 86400)] + $response)['older'], [29, 31]), [false, true]);
 check('phone can correct a response', [feedback_find((int) $response['id'])['decision'], suggestions_liked()[0]['id'] ?? null], ['yes', $phoneId]);
 action_run(['type' => 'undo_feedback', 'feedback_id' => $response['id']]);
 check('phone can undo a response', [feedback_find((int) $response['id']), array_column(suggestions_pending(), 'id')], [null, [$phoneId]]);
@@ -498,6 +499,40 @@ $_SERVER['SCRIPT_NAME'] = '/scout/index.php';
 check('list address keeps only known settings', feedback_url(['show' => 'no', 'p' => '3', 'older' => '1', 'x' => 'y']), '/scout/feedback?show=no&older=1&p=3');
 check('list address ignores bad values', feedback_url(['show' => ['no'], 'p' => '-2']), '/scout/feedback');
 unset($_SERVER['SCRIPT_NAME']);
+
+// Every page loads. Each is drawn in its own process, as the website would, from this throwaway database.
+db()->exec("INSERT INTO suggestions(url, title, brand, reason, status, created_at) VALUES('https://page.test/products/a', 'Page Pending Shirt', 'Folk', 'Because', 'pending', '')");
+db()->exec("INSERT INTO suggestions(url, title, brand, reason, status, created_at) VALUES('https://page.test/products/b', 'Page Saved Shirt', 'Folk', 'Because', 'pending', '')");
+action_run(['type' => 'decide', 'suggestion_id' => (int) db()->lastInsertId(), 'decision' => 'yes']);
+catalog_upsert_product(null, ['url' => 'https://page.test/products/c', 'title' => 'Page Sale Shirt', 'brand' => 'Folk', 'price' => 40.0, 'compare_at_price' => 80.0, 'on_sale' => 1, 'available' => 1]);
+setting_set('sales_set', '{}');
+$pages = [
+    'suggestions' => 'Page Pending Shirt',
+    'sales' => '<h1>Sales</h1>',
+    'shortlist' => 'Page Saved Shirt',
+    'shops' => '<h1>',
+    'feedback' => 'Page Saved Shirt',
+    'profile' => 'Your profile',
+    'login' => 'Private scout',
+    'status' => '"running"',
+];
+foreach ($pages as $slug => $expected) {
+    $log = error_log_path();
+    clearstatcache();
+    $logged = is_file($log) ? filesize($log) : 0;
+    $output = [];
+    exec(escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg(__DIR__ . '/render-page.php') . ' ' . escapeshellarg($dir) . ' ' . escapeshellarg($slug) . ' 2>&1', $output, $code);
+    $html = implode("\n", $output);
+    clearstatcache();
+    $errors = is_file($log) ? trim((string) file_get_contents($log, false, null, $logged)) : '';
+    $complete = $slug === 'status' || str_contains($html, '</html>');
+    check("{$slug} page loads", [$code, $complete, str_contains($html, $expected), $errors], [0, true, true, '']);
+}
+foreach (['cron.php', 'includes/job-worker.php'] as $file) {
+    $output = [];
+    exec(escapeshellarg(PHP_BINARY) . ' -l ' . escapeshellarg(dirname(__DIR__) . '/' . $file) . ' 2>&1', $output, $code);
+    check("{$file} has no syntax errors", $code, 0);
+}
 
 echo $failures ? "{$failures} of {$count} checks failed\n" : "All {$count} checks passed\n";
 exit($failures ? 1 : 0);

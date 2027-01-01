@@ -51,6 +51,8 @@ struct ProfileView: View {
 struct FeedbackView: View {
     @EnvironmentObject private var store: ScoutStore
     @State private var filter = ""
+    @State private var limit = 20
+    @State private var showOlder = false
     @State private var correcting: FeedbackItem?
 
     var body: some View {
@@ -107,12 +109,26 @@ struct FeedbackView: View {
                 }
                 .pickerStyle(.segmented)
                 if let feedback = store.state?.feedback {
-                    let shown = feedback.filter { filter.isEmpty || $0.decision == filter }
-                    if shown.isEmpty {
-                        Text("No responses yet.").font(ScoutTheme.body()).foregroundStyle(ScoutTheme.muted)
+                    let matching = feedback.filter { filter.isEmpty || $0.decision == filter }
+                    let recent = matching.filter { $0.older != true }
+                    let listed = showOlder ? matching : recent
+                    let hidden = matching.count - listed.count
+                    if listed.isEmpty {
+                        Text(hidden > 0 ? "No responses in the last 30 days." : "No responses yet.")
+                            .font(ScoutTheme.body()).foregroundStyle(ScoutTheme.muted)
                     }
-                    ForEach(shown) { item in
+                    ForEach(listed.prefix(limit)) { item in
                         FeedbackRow(item: item, correct: { correcting = item })
+                    }
+                    if listed.count > limit {
+                        Button("Show \(min(20, listed.count - limit)) more") { limit += 20 }
+                            .buttonStyle(ScoutSecondaryButton())
+                    } else if hidden > 0 {
+                        Button("Show \(hidden) older than 30 days") {
+                            limit = recent.count + 20
+                            showOlder = true
+                        }
+                        .buttonStyle(ScoutSecondaryButton())
                     }
                 } else {
                     Text("Pull to refresh to load your responses.").font(ScoutTheme.body()).foregroundStyle(ScoutTheme.muted)
@@ -120,6 +136,10 @@ struct FeedbackView: View {
             }
         }
         .scoutDetail("Feedback")
+        .onChange(of: filter) {
+            limit = 20
+            showOlder = false
+        }
         .refreshable { await store.refresh(); await store.flush(); await store.loadExtras() }
         .task { await store.loadExtras() }
         .task(id: store.state?.status.reviewing) {

@@ -99,7 +99,7 @@ The app uses the same 16px card and photo frame.
 
 **Shops.** The website's groups, each shop opening in the browser.
 
-**Feedback.** Suggested tweaks with Apply or Keep for later, and Dismiss. Below that, every response from the website: the item, the decision, the reason, what the scout learned, the score changes, and Correct and Undo.
+**Feedback.** Suggested tweaks with Apply or Keep for later, and Dismiss. Below that, responses from the last 30 days, 20 at a time with a Show more button, then a button that includes anything older. Each shows the item, the decision, the reason, what the scout learned, the score changes, and Correct and Undo.
 
 **Profile.** Links to Feedback, Brands, Your updates, Preference scores, Wardrobe history and Recent errors, then the update field, the brief, and Sign out.
 

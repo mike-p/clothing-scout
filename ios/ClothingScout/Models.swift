@@ -179,9 +179,10 @@ struct FeedbackItem: Codable, Identifiable {
     var source: String
     var when: String
     var changes: [ScoreChange]
+    var older: Bool?
 
     enum CodingKeys: String, CodingKey {
-        case id, title, url, brand, price, currency, decision, reason, interpretation, unclear, source, when, changes
+        case id, title, url, brand, price, currency, decision, reason, interpretation, unclear, source, when, changes, older
         case decisionLabel = "decision_label"
     }
 }

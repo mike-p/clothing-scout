@@ -248,6 +248,7 @@ function api_feedback(array $row): array
         'interpretation' => (string) ($row['interpretation'] ?? ''),
         'unclear' => !empty($row['unclear']),
         'source' => $source,
+        'older' => (int) strtotime((string) $row['created_at']) < time() - FEEDBACK_RECENT_DAYS * 86400,
         'when' => date('j M', (int) strtotime((string) $row['created_at'])),
         'changes' => $changes,
     ];

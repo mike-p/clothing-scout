@@ -3,15 +3,19 @@
 
 from __future__ import annotations
 
+import difflib
 import io
 import json
 import os
 import posixpath
+import re
 import sqlite3
 import subprocess
 import sys
 import time
 import urllib.request
+from contextlib import contextmanager
+from datetime import date, timedelta
 from pathlib import Path
 
 try:
@@ -25,6 +29,67 @@ ROOT = Path(__file__).resolve().parents[1]
 SHARED_ENV = ROOT.parent / "Mikes-Website" / ".deploy.env"
 LOGIN_KEYS = ("SFTP_HOST", "SFTP_PORT", "SFTP_USER", "SFTP_PASSWORD")
 SKIP_NAMES = {".git", ".DS_Store", "config.php", ".deploy.env", ".local-login", ".production-login", "production-config.php", "scout.sqlite", "scout.sqlite-wal", "scout.sqlite-shm", "scout.sqlite-journal", "cron.log"}
+
+
+# Backups kept: the newest few, plus the last one from each recent day.
+KEEP_NEWEST = 5
+KEEP_DAYS = 7
+# Off until Mike has agreed the first files to go. Until then old backups are only listed.
+TIDY_DELETES = False
+BACKUP_NAME = re.compile(r"live-backup-(\d{4}-\d{2}-\d{2})(?:-(\d{4}|\d{6}))?\.sqlite")
+
+
+@contextmanager
+def timed(step: str):
+    """Say how long a step took, so it is clear where a slow deploy spends its time."""
+    started = time.monotonic()
+    try:
+        yield
+    finally:
+        print(f"[{step}: {time.monotonic() - started:.1f}s]", flush=True)
+
+
+def show_changes(name: str, live: bytes | None, new: bytes | None) -> None:
+    """Print what a deploy would change in one file, line by line."""
+    try:
+        before = (live or b"").decode("utf-8").splitlines()
+        after = (new or b"").decode("utf-8").splitlines()
+        if "\0" in "".join(before + after):
+            raise UnicodeError
+    except UnicodeError:
+        print(f"{name}: not text, {len(live or b'')} to {len(new or b'')} bytes")
+        return
+    for line in difflib.unified_diff(before, after, f"live/{name}", f"new/{name}", lineterm=""):
+        print(line)
+
+
+def backups_to_remove(names: list[str], today: date) -> list[str]:
+    """The live database backups that are neither among the newest nor the last of a recent day."""
+    found = []
+    for name in names:
+        match = BACKUP_NAME.fullmatch(name)
+        if match:
+            found.append((match[1], (match[2] or "").ljust(6, "0"), name))
+    found.sort(reverse=True)
+    keep = {name for _, _, name in found[:KEEP_NEWEST]}
+    recent = {(today - timedelta(days=back)).isoformat() for back in range(KEEP_DAYS)}
+    for day, _, name in found:
+        if day in recent:
+            keep.add(name)
+            recent.discard(day)
+    return sorted(name for _, _, name in found if name not in keep)
+
+
+def tidy_backups(folder: Path) -> None:
+    old = backups_to_remove([p.name for p in folder.glob("live-backup-*.sqlite")], date.today())
+    if old and not TIDY_DELETES:
+        print("Old backups that would be removed (nothing was):", ", ".join(old))
+        return
+    for name in old:
+        for suffix in ("", "-wal", "-shm"):
+            (folder / (name + suffix)).unlink(missing_ok=True)
+    if old:
+        print("Removed old backups:", ", ".join(old))
 
 
 def read_env(path: Path) -> dict[str, str]:
@@ -151,14 +216,17 @@ def main() -> int:
         print("Missing SFTP settings:", ", ".join(missing), file=sys.stderr)
         return 1
 
-    if subprocess.run(["php", str(ROOT / "scripts" / "check.php")]).returncode != 0:
+    with timed("checks"):
+        passed = subprocess.run(["php", str(ROOT / "scripts" / "check.php")]).returncode == 0
+    if not passed:
         print("Checks failed, so nothing was deployed.", file=sys.stderr)
         return 1
 
     transport = paramiko.Transport((env["SFTP_HOST"], int(env["SFTP_PORT"])))
     try:
-        transport.connect(username=env["SFTP_USER"], password=env["SFTP_PASSWORD"])
-        sftp = paramiko.SFTPClient.from_transport(transport)
+        with timed("connect"):
+            transport.connect(username=env["SFTP_USER"], password=env["SFTP_PASSWORD"])
+            sftp = paramiko.SFTPClient.from_transport(transport)
         assert sftp is not None
         return deploy(sftp, env["SFTP_REMOTE_PATH"].rstrip("/"), env["SITE_URL"], "--dry-run" in sys.argv)
     finally:
@@ -166,31 +234,37 @@ def main() -> int:
 
 
 def deploy(sftp: paramiko.SFTPClient, remote: str, url: str, dry_run: bool) -> int:
-    files = local_files()
-    before = {name: read_remote(sftp, f"{remote}/{name}") for name in files}
-    changes: dict[str, bytes | None] = {name: content for name, content in files.items() if before[name] != content}
-    # Code that no longer exists here should not linger on the site.
-    try:
-        live_code = sftp.listdir(f"{remote}/includes")
-    except FileNotFoundError:
-        live_code = []
-    for name in sorted(live_code):
-        if name.endswith(".php") and f"includes/{name}" not in files:
-            before[f"includes/{name}"] = read_remote(sftp, f"{remote}/includes/{name}")
-            changes[f"includes/{name}"] = None
+    with timed("compare with live"):
+        files = local_files()
+        before = {name: read_remote(sftp, f"{remote}/{name}") for name in files}
+        changes: dict[str, bytes | None] = {name: content for name, content in files.items() if before[name] != content}
+        # Code that no longer exists here should not linger on the site.
+        try:
+            live_code = sftp.listdir(f"{remote}/includes")
+        except FileNotFoundError:
+            live_code = []
+        for name in sorted(live_code):
+            if name.endswith(".php") and f"includes/{name}" not in files:
+                before[f"includes/{name}"] = read_remote(sftp, f"{remote}/includes/{name}")
+                changes[f"includes/{name}"] = None
     for name, content in changes.items():
         print("remove" if content is None else "upload", name)
     if not changes:
         print("The live site already matches. Nothing to deploy.")
         return 0
     if dry_run:
+        for name, content in changes.items():
+            show_changes(name, before[name], content)
         print("Dry run, so nothing was changed.")
         return 0
 
-    backup_database(sftp, remote)
+    with timed("database backup"):
+        backup_database(sftp, remote)
     try:
-        put_files(sftp, remote, changes)
-        problem = site_problem(url)
+        with timed("upload"):
+            put_files(sftp, remote, changes)
+        with timed("site check"):
+            problem = site_problem(url)
     except Exception as error:  # noqa: BLE001
         problem = str(error)
     if problem:
@@ -198,6 +272,11 @@ def deploy(sftp: paramiko.SFTPClient, remote: str, url: str, dry_run: bool) -> i
         print(f"Put the old version back, because {problem}. The database was not touched.", file=sys.stderr)
         return 1
     print("Deploy finished and the site loads. config.php and the database were left in place.")
+    # Only after a good deploy, and a tidy that fails must not look like a failed deploy.
+    try:
+        tidy_backups(ROOT / "data")
+    except OSError as error:
+        print("Old backups were not tidied:", error)
     return 0
 
 
